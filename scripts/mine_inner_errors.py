@@ -39,9 +39,9 @@ NOISE_RES = [
 ]
 
 EXTERNAL_HINTS = re.compile(
-    r'\b(?:connection|timeout|timed out|refused|unreachable|network|socket|dial|dns|eof|'
-    r'certificate|tls|x509|kms|hsm|pkcs11|ldap|oidc|jwt|saml|aws|gcp|azure|kubernetes|consul|'
-    r'postgres|mysql|dynamodb|s3|gcs|disk|no space|read-only file system|i/o error|'
+    r'\b(?:connection(?:\s+refused)?|timeout|timed out|unreachable|network|socket|dial|dns|eof|'
+    r'certificate|tls|x509|kms|hsm|pkcs11|ldap|oidc|jwt|saml|duo|pingid|ping\s+response|okta|radius|kerberos|'
+    r'aws|gcp|azure|kubernetes|consul|postgres|mysql|dynamodb|s3|gcs|disk|no space|read-only file system|i/o error|'
     r'http\s+[45]\d\d|upstream|remote\s+(?:host|server|peer))\b',
     re.I,
 )
@@ -87,7 +87,15 @@ def classify_subsystem(root_dir, rel_path, msg):
         return "plugin"
     if "tls" in base or "x509" in m or "certificate" in m:
         return "tls"
-    if "cluster" in base or "forward" in base or re.search(r'(?:^|_)ha(?:_|\.)', base) or "leader" in m:
+    if (
+        "cluster" in base
+        or "forward" in base
+        or re.search(r'(?:^|_)ha(?:_|\.)', base)
+        or "leader" in m
+        or "x-vault-forward" in m
+        or "active node" in m
+        or "standby" in m
+    ):
         return "ha"
     if "namespace" in m or "license" in m or "sentinel" in m or "control group" in m:
         return "enterprise"
