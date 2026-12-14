@@ -129,13 +129,15 @@ function App() {
     setNav((prev) => ({ ...prev, view: 'playbook', playbookId: id }))
   }
 
-  const tryExampleInAnalyzer = (sampleText) => {
+  const tryExampleInAnalyzer = (sampleText, targetVersion = null) => {
     setUploadedFile(null)
     setBundleReport(null)
     setSelectedBundleLog(null)
     setFileError(null)
     setInput(sampleText)
-    run(sampleText)
+    const ver = targetVersion && VAULT_VERSIONS.includes(targetVersion) ? targetVersion : vaultVersion
+    if (ver !== vaultVersion) setVaultVersion(ver)
+    run(sampleText, true, ver)
     goAnalyze()
   }
 

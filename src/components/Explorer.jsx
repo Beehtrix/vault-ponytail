@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { VAULT_VERSIONS } from '../matcher.js'
+import { VAULT_VERSIONS, cmpVersion } from '../matcher.js'
 import { isVersionedDocUrl, versionizeDocUrl } from '../versionGuidance.js'
 import {
   ARTICLE_SECTIONS,
@@ -201,6 +201,15 @@ function Explorer({
     }
 
     const sampleText = selectedEntry.examples?.[0] || ''
+    const baseVersion = versionFilter !== 'all' ? versionFilter : vaultVersion
+    let detailVersion = baseVersion
+    if (selectedEntry.versions && baseVersion) {
+      if (selectedEntry.versions.since && cmpVersion(baseVersion, selectedEntry.versions.since) < 0) {
+        detailVersion = selectedEntry.versions.since
+      } else if (selectedEntry.versions.until && cmpVersion(baseVersion, selectedEntry.versions.until) > 0) {
+        detailVersion = selectedEntry.versions.until
+      }
+    }
     return (
       <section className="explorer-wrap" aria-label={`Playbook: ${selectedEntry.title}`}>
         <div className="explorer-detail-bar">
@@ -213,7 +222,7 @@ function Explorer({
               <button
                 type="button"
                 className="analyze-btn explorer-try-btn"
-                onClick={() => onTryExample(sampleText)}
+                onClick={() => onTryExample(sampleText, detailVersion)}
               >
                 Try example in Analyzer
               </button>
@@ -230,7 +239,7 @@ function Explorer({
           rank={null}
           defaultOpen={true}
           referenceMode={true}
-          vaultVersion={versionFilter !== 'all' ? versionFilter : vaultVersion}
+          vaultVersion={detailVersion}
           checkedSteps={checkedById[selectedEntry.id]}
           onToggleStep={(stepIdx) => onToggleStep?.(selectedEntry.id, stepIdx)}
         />
