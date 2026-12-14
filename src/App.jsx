@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { analyze, appliesTo, catalog, logIndex, VAULT_VERSIONS } from './matcher.js'
+import { analyze, appliesTo, catalog, innerErrorIndex, logIndex, VAULT_VERSIONS } from './matcher.js'
 import { analyzeTimeline } from './timeline.js'
 import { ACCEPTED_EXTENSIONS, formatBytes, readUploadedFile } from './fileLoader.js'
 import { buildSampleDebugBundle, inspectBundle, tryInspectStandaloneJson } from './bundleInspector.js'
@@ -397,7 +397,7 @@ function App() {
             </button>
           </nav>
           <div className="catalog-stats">
-            {catalog.entries.length} playbooks &middot; {logIndex.entries.length.toLocaleString()} auto-indexed logs &middot; {subsystems.size} subsystems
+            {catalog.entries.length} playbooks &middot; {logIndex.entries.length.toLocaleString()} logs &middot; {innerErrorIndex.entries.length.toLocaleString()} inner errors &middot; {subsystems.size} subsystems
           </div>
         </div>
       </header>

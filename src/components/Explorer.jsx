@@ -57,6 +57,7 @@ function Explorer({
   const [subsystem, setSubsystem] = useState(initialFilters.subsystem || 'all')
   const [location, setLocation] = useState(initialFilters.location || 'all')
   const [level, setLevel] = useState(initialFilters.level || 'all')
+  const [logKind, setLogKind] = useState(initialFilters.kind || 'all')
   const [enterpriseOnly, setEnterpriseOnly] = useState(Boolean(initialFilters.enterpriseOnly))
   const [versionFilter, setVersionFilter] = useState(initialFilters.versionFilter || 'all')
   const [articleSource, setArticleSource] = useState(initialFilters.articleSource || 'all')
@@ -71,6 +72,7 @@ function Explorer({
     setSubsystem(initialFilters.subsystem || 'all')
     setLocation(initialFilters.location || 'all')
     setLevel(initialFilters.level || 'all')
+    setLogKind(initialFilters.kind || 'all')
     setEnterpriseOnly(Boolean(initialFilters.enterpriseOnly))
     setVersionFilter(initialFilters.versionFilter || 'all')
     setArticleSource(initialFilters.articleSource || 'all')
@@ -87,12 +89,13 @@ function Explorer({
       subsystem: effectiveSubsystem,
       location,
       level,
+      kind: logKind,
       enterpriseOnly,
       versionFilter,
       articleSource,
       articleSection,
     }),
-    [effectiveSubsystem, location, level, enterpriseOnly, versionFilter, articleSource, articleSection],
+    [effectiveSubsystem, location, level, logKind, enterpriseOnly, versionFilter, articleSource, articleSection],
   )
 
   useEffect(() => {
@@ -125,6 +128,7 @@ function Explorer({
     setSubsystem('all')
     setLocation('all')
     setLevel('all')
+    setLogKind('all')
     setEnterpriseOnly(false)
     setVersionFilter('all')
     setArticleSource('all')
@@ -137,6 +141,7 @@ function Explorer({
     setSubsystem('all')
     setLocation('all')
     setLevel('all')
+    setLogKind('all')
     setEnterpriseOnly(false)
     setVersionFilter('all')
     setArticleSource('all')
@@ -159,9 +164,9 @@ function Explorer({
 
   const filteredLogs = useMemo(
     () => (tab === 'logs' && !selectedPlaybookId
-      ? searchIndexedLogs({ query, subsystem: effectiveSubsystem, location, level, enterpriseOnly })
+      ? searchIndexedLogs({ query, subsystem: effectiveSubsystem, location, level, kind: logKind, enterpriseOnly })
       : []),
-    [tab, selectedPlaybookId, query, effectiveSubsystem, location, level, enterpriseOnly],
+    [tab, selectedPlaybookId, query, effectiveSubsystem, location, level, logKind, enterpriseOnly],
   )
 
   const filteredArticles = useMemo(
@@ -235,6 +240,7 @@ function Explorer({
     effectiveSubsystem !== 'all' ||
     location !== 'all' ||
     level !== 'all' ||
+    logKind !== 'all' ||
     enterpriseOnly ||
     versionFilter !== 'all' ||
     articleSource !== 'all' ||
@@ -296,8 +302,8 @@ function Explorer({
               tab === 'playbooks'
                 ? 'Search playbooks by error, cause, command, or ID (e.g. quorum, mlock, wal-overloaded)...'
                 : tab === 'logs'
-                  ? 'Search 1,607 Vault & Enterprise server log templates...'
-                  : 'Search 114 IBM Support KB articles & 870 official Vault docs...'
+                  ? `Search ${EXPLORER_COUNTS.indexedLogs.toLocaleString()} server log & inner error templates...`
+                  : `Search ${EXPLORER_COUNTS.kbArticles.toLocaleString()} IBM Support KB articles & ${EXPLORER_COUNTS.docArticles.toLocaleString()} official Vault docs...`
             }
             value={query}
             onChange={(e) => {
@@ -356,19 +362,34 @@ function Explorer({
               )}
 
               {tab === 'logs' && (
-                <select
-                  className="explorer-select"
-                  aria-label="Filter by log level"
-                  value={level}
-                  onChange={(e) => {
-                    setLevel(e.target.value)
-                    setVisibleCount(PAGE_SIZE)
-                  }}
-                >
-                  <option value="all">All levels</option>
-                  <option value="error">ERROR</option>
-                  <option value="warn">WARN</option>
-                </select>
+                <>
+                  <select
+                    className="explorer-select"
+                    aria-label="Filter by template type"
+                    value={logKind}
+                    onChange={(e) => {
+                      setLogKind(e.target.value)
+                      setVisibleCount(PAGE_SIZE)
+                    }}
+                  >
+                    <option value="all">Logs &amp; inner errors</option>
+                    <option value="log">Server logs ({EXPLORER_COUNTS.serverLogs.toLocaleString()})</option>
+                    <option value="err">Inner errors ({EXPLORER_COUNTS.innerErrors.toLocaleString()})</option>
+                  </select>
+                  <select
+                    className="explorer-select"
+                    aria-label="Filter by log level"
+                    value={level}
+                    onChange={(e) => {
+                      setLevel(e.target.value)
+                      setVisibleCount(PAGE_SIZE)
+                    }}
+                  >
+                    <option value="all">All levels</option>
+                    <option value="error">ERROR</option>
+                    <option value="warn">WARN</option>
+                  </select>
+                </>
               )}
 
               <label className="explorer-checkbox">
@@ -502,7 +523,11 @@ function Explorer({
             >
               <div className="explorer-list-badges">
                 <span className={`badge subsystem-${rec.subsystem}`}>{rec.subsystem}</span>
-                <span className={`explorer-level-tag level-${rec.level}`}>{rec.level.toUpperCase()}</span>
+                {rec.kind === 'err' ? (
+                  <span className="badge auto-indexed" title="Wrapped inner error (fmt.Errorf / errors.New)">INNER</span>
+                ) : (
+                  <span className={`explorer-level-tag level-${rec.level}`}>{rec.level.toUpperCase()}</span>
+                )}
                 {rec.enterprise && <span className="badge enterprise">Enterprise</span>}
                 <span className={`loc loc-${rec.location}`}>{LOCATION_LABEL[rec.location]}</span>
               </div>

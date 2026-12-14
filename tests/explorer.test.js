@@ -127,14 +127,14 @@ describe('Playbook & KB Explorer', () => {
     const logHash = buildExplorerHash({
       tab: 'logs',
       query: 'audit',
-      filters: { subsystem: 'core', level: 'warn', enterpriseOnly: true },
+      filters: { subsystem: 'core', level: 'warn', kind: 'err', enterpriseOnly: true },
     })
     expect(parseExplorerHash(logHash)).toEqual({
       view: 'explore',
       playbookId: null,
       tab: 'logs',
       query: 'audit',
-      filters: { subsystem: 'core', level: 'warn', enterpriseOnly: true },
+      filters: { subsystem: 'core', level: 'warn', kind: 'err', enterpriseOnly: true },
     })
 
     expect(parseExplorerHash('#explore?tab=bogus&q=seal&source=kb&subsystem=nope')).toEqual({
@@ -176,5 +176,24 @@ describe('Playbook & KB Explorer', () => {
     const entry = findPlaybookById(entropyRec.id)
     const hits = analyze(entry.examples[0], { limit: 5 })
     expect(hits.some((h) => h.entry.id === entry.id)).toBe(true)
+  })
+
+  it('filters and resolves inner wrapped-error templates in Explorer', () => {
+    expect(EXPLORER_COUNTS.serverLogs).toBeGreaterThan(1000)
+    expect(EXPLORER_COUNTS.innerErrors).toBeGreaterThan(1000)
+    expect(EXPLORER_COUNTS.indexedLogs).toBe(EXPLORER_COUNTS.serverLogs + EXPLORER_COUNTS.innerErrors)
+
+    const innerHits = searchIndexedLogs({ query: 'file_path is required', kind: 'err' })
+    expect(innerHits.length).toBeGreaterThan(0)
+    expect(innerHits.every((r) => r.kind === 'err')).toBe(true)
+
+    const logOnlyHits = searchIndexedLogs({ query: 'file_path is required', kind: 'log' })
+    expect(logOnlyHits.every((r) => r.kind === 'log')).toBe(true)
+
+    const detail = findPlaybookById(innerHits[0].id)
+    expect(detail).not.toBeNull()
+    expect(detail.tier).toBe(2)
+    expect(detail.kind).toBe('err')
+    expect(parseExplorerHash(buildPlaybookHash(innerHits[0].id)).tab).toBe('logs')
   })
 })

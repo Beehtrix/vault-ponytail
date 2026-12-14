@@ -126,6 +126,7 @@ export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumb
     subsystem: r.entry.subsystem,
     location: r.entry.location,
     isTier2: r.entry.tier === 2,
+    kind: r.entry.kind || 'log',
     rankIdx,
     regexes: compileResultPatterns(r),
     matchedLines: r.matchedLines || [],
@@ -189,11 +190,39 @@ export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumb
       }
       if (!tier1Matched && tier2Results.length > 0) {
         // Mirror matcher.js: Tier 2 only counts lines not covered by Tier 1,
-        // and assigns each line to at most one Tier 2 template.
-        const assigned =
-          tier2Results.find((cr) => cr.matchedLineSet.has(norm)) ||
-          tier2Results.find((cr) => cr.regexes.some((re) => re.test(norm)))
-        if (assigned) recordHit(assigned, lineNumber, ts)
+        // and may attribute a wrapped line to both an outer log template and an inner error.
+        const exactHits = tier2Results.filter((cr) => cr.matchedLineSet.has(norm))
+        if (exactHits.length > 0) {
+          for (const cr of exactHits) recordHit(cr, lineNumber, ts)
+        } else {
+          const findSpan = (cr) => {
+            for (const re of cr.regexes) {
+              const m = re.exec(norm)
+              if (m) return { cr, start: m.index, end: m.index + m[0].length }
+            }
+            return null
+          }
+          let logHit = null
+          let errHit = null
+          for (const cr of tier2Results) {
+            if (cr.kind !== 'err' && !logHit) logHit = findSpan(cr)
+            else if (cr.kind === 'err' && !errHit) errHit = findSpan(cr)
+            if (logHit && errHit) break
+          }
+          if (logHit && errHit) {
+            const overlaps = logHit.start < errHit.end && errHit.start < logHit.end
+            if (!overlaps) {
+              recordHit(logHit.cr, lineNumber, ts)
+              recordHit(errHit.cr, lineNumber, ts)
+            } else {
+              recordHit(logHit.cr.rankIdx <= errHit.cr.rankIdx ? logHit.cr : errHit.cr, lineNumber, ts)
+            }
+          } else if (logHit) {
+            recordHit(logHit.cr, lineNumber, ts)
+          } else if (errHit) {
+            recordHit(errHit.cr, lineNumber, ts)
+          }
+        }
       }
     }
   }
