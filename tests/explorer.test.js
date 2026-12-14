@@ -48,8 +48,10 @@ describe('Playbook & KB Explorer', () => {
     expect(searchPlaybooks({ query: 'Unseal failed, invalid key.' }).length).toBeGreaterThan(0)
     expect(searchArticles({ query: 'raft — quorum' }).length).toBeGreaterThan(0)
 
-    // Versions, CLI flags, and comparison operators must remain intact
-    expect(searchPlaybooks({ query: '1.20' }).every((e) => JSON.stringify(e).includes('1.20'))).toBe(true)
+    // Versions, CLI flags, and comparison operators must remain intact (including version badge metadata)
+    const v120 = searchPlaybooks({ query: '1.20' })
+    expect(v120.some((e) => e.id === 'audit-path-invalid')).toBe(true)
+    expect(v120.every((e) => JSON.stringify(e).includes('1.20'))).toBe(true)
     expect(searchPlaybooks({ query: 'vault -v' }).every((e) => JSON.stringify(e).toLowerCase().includes('-v'))).toBe(true)
     const neq = searchPlaybooks({ query: 'error != null' })
     expect(neq.length).toBeGreaterThan(0)
@@ -100,8 +102,8 @@ describe('Playbook & KB Explorer', () => {
   })
 
   it('parses and builds shareable #playbook and #explore URL hashes cleanly', () => {
-    expect(parseExplorerHash('')).toEqual({ view: 'analyze', playbookId: null, tab: 'playbooks', query: '' })
-    expect(parseExplorerHash('#unknown')).toEqual({ view: 'analyze', playbookId: null, tab: 'playbooks', query: '' })
+    expect(parseExplorerHash('')).toEqual({ view: 'analyze', playbookId: null, tab: 'playbooks', query: '', filters: {} })
+    expect(parseExplorerHash('#unknown')).toEqual({ view: 'analyze', playbookId: null, tab: 'playbooks', query: '', filters: {} })
 
     const pbHash = buildPlaybookHash('wal-overloaded')
     expect(pbHash).toBe('#playbook=wal-overloaded')
@@ -110,21 +112,37 @@ describe('Playbook & KB Explorer', () => {
       playbookId: 'wal-overloaded',
       tab: 'playbooks',
       query: '',
+      filters: {},
     })
 
-    const expHash = buildExplorerHash({ tab: 'articles', query: 'raft quorum' })
+    const expHash = buildExplorerHash({ tab: 'articles', query: 'raft quorum', filters: { articleSource: 'kb' } })
     expect(parseExplorerHash(expHash)).toEqual({
       view: 'explore',
       playbookId: null,
       tab: 'articles',
       query: 'raft quorum',
+      filters: { articleSource: 'kb' },
     })
 
-    expect(parseExplorerHash('#explore?tab=bogus&q=seal')).toEqual({
+    const logHash = buildExplorerHash({
+      tab: 'logs',
+      query: 'audit',
+      filters: { subsystem: 'core', level: 'warn', enterpriseOnly: true },
+    })
+    expect(parseExplorerHash(logHash)).toEqual({
+      view: 'explore',
+      playbookId: null,
+      tab: 'logs',
+      query: 'audit',
+      filters: { subsystem: 'core', level: 'warn', enterpriseOnly: true },
+    })
+
+    expect(parseExplorerHash('#explore?tab=bogus&q=seal&source=kb&subsystem=nope')).toEqual({
       view: 'explore',
       playbookId: null,
       tab: 'playbooks',
       query: 'seal',
+      filters: {},
     })
 
     expect(parseExplorerHash('#playbook=%E0%A4%A')).toEqual({
@@ -132,6 +150,7 @@ describe('Playbook & KB Explorer', () => {
       playbookId: '%E0%A4%A',
       tab: 'playbooks',
       query: '',
+      filters: {},
     })
 
     const fullUrl = buildPlaybookUrl('seal-awskms', {
@@ -147,6 +166,7 @@ describe('Playbook & KB Explorer', () => {
       playbookId: 'auto-audit-enable-audit-mount-failed-3',
       tab: 'logs',
       query: '',
+      filters: {},
     })
   })
 

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { VAULT_VERSIONS } from '../matcher.js'
 import {
   ARTICLE_SECTIONS,
   EXPLORER_COUNTS,
   INDEXED_LOG_SUBSYSTEMS,
   PLAYBOOK_SUBSYSTEMS,
+  buildExplorerHash,
   buildPlaybookUrl,
   findPlaybookById,
   searchArticles,
@@ -43,6 +44,8 @@ function Explorer({
   tab = 'playbooks',
   onTabChange,
   initialQuery = '',
+  initialFilters = {},
+  navSyncKey = 0,
   selectedPlaybookId = null,
   onSelectPlaybook,
   onBackToList,
@@ -51,23 +54,71 @@ function Explorer({
   onToggleStep,
 }) {
   const [query, setQuery] = useState(initialQuery)
-  const [subsystem, setSubsystem] = useState('all')
-  const [location, setLocation] = useState('all')
-  const [level, setLevel] = useState('all')
-  const [enterpriseOnly, setEnterpriseOnly] = useState(false)
-  const [versionFilter, setVersionFilter] = useState('all')
-  const [articleSource, setArticleSource] = useState('all')
-  const [articleSection, setArticleSection] = useState('all')
+  const [subsystem, setSubsystem] = useState(initialFilters.subsystem || 'all')
+  const [location, setLocation] = useState(initialFilters.location || 'all')
+  const [level, setLevel] = useState(initialFilters.level || 'all')
+  const [enterpriseOnly, setEnterpriseOnly] = useState(Boolean(initialFilters.enterpriseOnly))
+  const [versionFilter, setVersionFilter] = useState(initialFilters.versionFilter || 'all')
+  const [articleSource, setArticleSource] = useState(initialFilters.articleSource || 'all')
+  const [articleSection, setArticleSection] = useState(initialFilters.articleSection || 'all')
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+  const skipNextHashSyncRef = useRef(false)
 
   useEffect(() => {
+    if (navSyncKey === 0) return
+    skipNextHashSyncRef.current = true
     setQuery(initialQuery)
-  }, [initialQuery])
+    setSubsystem(initialFilters.subsystem || 'all')
+    setLocation(initialFilters.location || 'all')
+    setLevel(initialFilters.level || 'all')
+    setEnterpriseOnly(Boolean(initialFilters.enterpriseOnly))
+    setVersionFilter(initialFilters.versionFilter || 'all')
+    setArticleSource(initialFilters.articleSource || 'all')
+    setArticleSection(initialFilters.articleSection || 'all')
+    setVisibleCount(PAGE_SIZE)
+  }, [navSyncKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const availableSubsystems = tab === 'playbooks' ? PLAYBOOK_SUBSYSTEMS : INDEXED_LOG_SUBSYSTEMS
+  const effectiveSubsystem =
+    subsystem === 'all' || availableSubsystems.includes(subsystem) ? subsystem : 'all'
+
+  const activeFilters = useMemo(
+    () => ({
+      subsystem: effectiveSubsystem,
+      location,
+      level,
+      enterpriseOnly,
+      versionFilter,
+      articleSource,
+      articleSection,
+    }),
+    [effectiveSubsystem, location, level, enterpriseOnly, versionFilter, articleSource, articleSection],
+  )
+
+  useEffect(() => {
+    if (skipNextHashSyncRef.current) {
+      skipNextHashSyncRef.current = false
+      return
+    }
+    if (selectedPlaybookId || typeof window === 'undefined') return
+    const nextHash = buildExplorerHash({ tab, query, filters: activeFilters })
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname + window.location.search + nextHash,
+      )
+    }
+  }, [selectedPlaybookId, tab, query, activeFilters, navSyncKey])
 
   const selectedEntry = useMemo(
     () => (selectedPlaybookId ? findPlaybookById(selectedPlaybookId) : null),
     [selectedPlaybookId],
   )
+
+  const handleBackToList = () => {
+    onBackToList?.({ tab, query, filters: activeFilters })
+  }
 
   const switchTab = (nextTab) => {
     setVisibleCount(PAGE_SIZE)
@@ -78,7 +129,7 @@ function Explorer({
     setVersionFilter('all')
     setArticleSource('all')
     setArticleSection('all')
-    onTabChange?.(nextTab)
+    onTabChange?.(nextTab, query)
   }
 
   const resetFilters = () => {
@@ -92,10 +143,6 @@ function Explorer({
     setArticleSection('all')
     setVisibleCount(PAGE_SIZE)
   }
-
-  const availableSubsystems = tab === 'playbooks' ? PLAYBOOK_SUBSYSTEMS : INDEXED_LOG_SUBSYSTEMS
-  const effectiveSubsystem =
-    subsystem === 'all' || availableSubsystems.includes(subsystem) ? subsystem : 'all'
 
   const filteredPlaybooks = useMemo(
     () => (tab === 'playbooks' && !selectedPlaybookId
@@ -129,7 +176,7 @@ function Explorer({
       return (
         <section className="explorer-wrap" aria-label="Playbook not found">
           <div className="explorer-detail-bar">
-            <button type="button" className="explorer-back-btn" onClick={onBackToList}>
+            <button type="button" className="explorer-back-btn" onClick={handleBackToList}>
               ← Back to Explorer
             </button>
           </div>
@@ -138,7 +185,7 @@ function Explorer({
             <p>
               No curated playbook or auto-indexed log matched ID <code>{selectedPlaybookId}</code>.
             </p>
-            <button type="button" className="analyze-btn" onClick={onBackToList}>
+            <button type="button" className="analyze-btn" onClick={handleBackToList}>
               Browse all playbooks &amp; KB
             </button>
           </div>
@@ -150,7 +197,7 @@ function Explorer({
     return (
       <section className="explorer-wrap" aria-label={`Playbook: ${selectedEntry.title}`}>
         <div className="explorer-detail-bar">
-          <button type="button" className="explorer-back-btn" onClick={onBackToList}>
+          <button type="button" className="explorer-back-btn" onClick={handleBackToList}>
             ← Back to Explorer
           </button>
           <div className="explorer-detail-actions">
@@ -474,7 +521,7 @@ function Explorer({
               className="explorer-article-row"
               href={article.url}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
             >
               <span className={`article-tag article-tag-${article.source}`}>
                 {article.source === 'kb' ? 'KB' : 'Docs'}

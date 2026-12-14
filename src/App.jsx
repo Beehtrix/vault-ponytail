@@ -70,6 +70,7 @@ function App() {
   const [nav, setNav] = useState(() =>
     parseExplorerHash(typeof window !== 'undefined' ? window.location.hash : ''),
   )
+  const [navSyncKey, setNavSyncKey] = useState(0)
   const [input, setInput] = useState('')
   const [uploadedFile, setUploadedFile] = useState(null)
   const [bundleReport, setBundleReport] = useState(null)
@@ -97,6 +98,9 @@ function App() {
           ? { ...parsed, tab: prev.tab }
           : parsed,
       )
+      if (parsed.view === 'explore') {
+        setNavSyncKey((k) => k + 1)
+      }
     }
     window.addEventListener('hashchange', syncFromHash)
     window.addEventListener('popstate', syncFromHash)
@@ -110,13 +114,13 @@ function App() {
     if (window.location.hash) {
       window.history.pushState(null, '', window.location.pathname + window.location.search)
     }
-    setNav({ view: 'analyze', playbookId: null, tab: nav.tab || 'playbooks', query: '' })
+    setNav({ view: 'analyze', playbookId: null, tab: nav.tab || 'playbooks', query: '', filters: {} })
   }
 
-  const goExplore = (nextTab = nav.tab || 'playbooks') => {
-    const hash = buildExplorerHash({ tab: nextTab })
+  const goExplore = (nextTab = nav.tab || 'playbooks', nextQuery = '', nextFilters = {}) => {
+    const hash = buildExplorerHash({ tab: nextTab, query: nextQuery, filters: nextFilters })
     if (window.location.hash !== hash) window.location.hash = hash
-    setNav({ view: 'explore', playbookId: null, tab: nextTab, query: '' })
+    setNav({ view: 'explore', playbookId: null, tab: nextTab, query: nextQuery, filters: nextFilters })
   }
 
   const openPlaybook = (id) => {
@@ -402,11 +406,13 @@ function App() {
         <main className="explorer-main">
           <Explorer
             tab={nav.tab}
-            onTabChange={(nextTab) => goExplore(nextTab)}
+            onTabChange={(nextTab, nextQuery = '') => goExplore(nextTab, nextQuery)}
             initialQuery={nav.query}
+            initialFilters={nav.filters}
+            navSyncKey={navSyncKey}
             selectedPlaybookId={nav.view === 'playbook' ? nav.playbookId : null}
             onSelectPlaybook={openPlaybook}
-            onBackToList={() => goExplore(nav.tab)}
+            onBackToList={({ tab, query, filters } = {}) => goExplore(tab || nav.tab, query || '', filters || {})}
             onTryExample={tryExampleInAnalyzer}
             checkedById={checkedById}
             onToggleStep={toggleStep}

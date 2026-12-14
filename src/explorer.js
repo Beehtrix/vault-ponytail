@@ -15,6 +15,8 @@ const indexedPlaybooks = catalog.entries.map((entry) => ({
     entry.subsystem,
     entry.location,
     entry.summary,
+    entry.versions?.since ? `${entry.versions.since} v≥${entry.versions.since}` : '',
+    entry.versions?.until ? `${entry.versions.until} v≤${entry.versions.until}` : '',
     ...(entry.internal_causes || []),
     ...(entry.external_causes || []),
     ...(entry.examples || []),
@@ -212,16 +214,22 @@ export function searchArticles({ query = '', source = 'all', section = 'all' } =
 }
 
 const VALID_TABS = new Set(['playbooks', 'logs', 'articles'])
+const VALID_LOCATIONS = new Set(['internal', 'external', 'both'])
+const VALID_LEVELS = new Set(['error', 'warn'])
+const VALID_SOURCES = new Set(['kb', 'docs'])
+const PLAYBOOK_SUBSYSTEM_SET = new Set(PLAYBOOK_SUBSYSTEMS)
+const LOG_SUBSYSTEM_SET = new Set(INDEXED_LOG_SUBSYSTEMS)
+const ARTICLE_SECTION_SET = new Set(ARTICLE_SECTIONS)
 
 /**
  * Parse window.location.hash into navigation state:
  * - #playbook=<id>
- * - #explore or #explore?tab=articles&q=raft
+ * - #explore or #explore?tab=articles&q=raft&source=kb
  * - anything else -> { view: 'analyze' }
  */
 export function parseExplorerHash(hash) {
   const raw = String(hash ?? '').replace(/^#/, '').trim()
-  if (!raw) return { view: 'analyze', playbookId: null, tab: 'playbooks', query: '' }
+  if (!raw) return { view: 'analyze', playbookId: null, tab: 'playbooks', query: '', filters: {} }
 
   if (raw.startsWith('playbook=')) {
     const encoded = raw.slice('playbook='.length).split('&')[0]
@@ -233,7 +241,7 @@ export function parseExplorerHash(hash) {
     }
     if (playbookId) {
       const tab = playbookId.startsWith('auto-') ? 'logs' : 'playbooks'
-      return { view: 'playbook', playbookId, tab, query: '' }
+      return { view: 'playbook', playbookId, tab, query: '', filters: {} }
     }
   }
 
@@ -243,21 +251,76 @@ export function parseExplorerHash(hash) {
     const tabParam = params.get('tab') || 'playbooks'
     const tab = VALID_TABS.has(tabParam) ? tabParam : 'playbooks'
     const query = params.get('q') || ''
-    return { view: 'explore', playbookId: null, tab, query }
+    const filters = {}
+
+    const sub = params.get('subsystem')
+    if (sub && ((tab === 'playbooks' && PLAYBOOK_SUBSYSTEM_SET.has(sub)) || (tab === 'logs' && LOG_SUBSYSTEM_SET.has(sub)))) {
+      filters.subsystem = sub
+    }
+    const loc = params.get('location')
+    if (loc && VALID_LOCATIONS.has(loc) && tab !== 'articles') {
+      filters.location = loc
+    }
+    const lvl = params.get('level')
+    if (lvl && VALID_LEVELS.has(lvl) && tab === 'logs') {
+      filters.level = lvl
+    }
+    const ent = params.get('enterprise')
+    if ((ent === '1' || ent === 'true') && tab !== 'articles') {
+      filters.enterpriseOnly = true
+    }
+    const ver = params.get('version')
+    if (ver && /^\d+\.\d+/.test(ver) && tab === 'playbooks') {
+      filters.versionFilter = ver
+    }
+    const src = params.get('source')
+    if (src && VALID_SOURCES.has(src) && tab === 'articles') {
+      filters.articleSource = src
+    }
+    const sec = params.get('section')
+    if (sec && ARTICLE_SECTION_SET.has(sec) && tab === 'articles') {
+      filters.articleSection = sec
+    }
+
+    return { view: 'explore', playbookId: null, tab, query, filters }
   }
 
-  return { view: 'analyze', playbookId: null, tab: 'playbooks', query: '' }
+  return { view: 'analyze', playbookId: null, tab: 'playbooks', query: '', filters: {} }
 }
 
 export function buildPlaybookHash(id) {
   return `#playbook=${encodeURIComponent(String(id ?? '').trim())}`
 }
 
-export function buildExplorerHash({ tab = 'playbooks', query = '' } = {}) {
+export function buildExplorerHash({ tab = 'playbooks', query = '', filters = {} } = {}) {
   const params = new URLSearchParams()
-  if (tab && tab !== 'playbooks' && VALID_TABS.has(tab)) params.set('tab', tab)
+  const activeTab = VALID_TABS.has(tab) ? tab : 'playbooks'
+  if (activeTab !== 'playbooks') params.set('tab', activeTab)
   const q = String(query ?? '').trim()
   if (q) params.set('q', q)
+  if (filters && typeof filters === 'object') {
+    if (filters.subsystem && filters.subsystem !== 'all' && activeTab !== 'articles') {
+      params.set('subsystem', filters.subsystem)
+    }
+    if (filters.location && filters.location !== 'all' && activeTab !== 'articles') {
+      params.set('location', filters.location)
+    }
+    if (filters.level && filters.level !== 'all' && activeTab === 'logs') {
+      params.set('level', filters.level)
+    }
+    if (filters.enterpriseOnly && activeTab !== 'articles') {
+      params.set('enterprise', '1')
+    }
+    if (filters.versionFilter && filters.versionFilter !== 'all' && activeTab === 'playbooks') {
+      params.set('version', filters.versionFilter)
+    }
+    if (filters.articleSource && filters.articleSource !== 'all' && activeTab === 'articles') {
+      params.set('source', filters.articleSource)
+    }
+    if (filters.articleSection && filters.articleSection !== 'all' && activeTab === 'articles') {
+      params.set('section', filters.articleSection)
+    }
+  }
   const qs = params.toString()
   return qs ? `#explore?${qs}` : '#explore'
 }
