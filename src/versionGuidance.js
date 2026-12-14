@@ -1,37 +1,48 @@
 import { cmpVersion } from './matcher.js'
+import docVersions from './data/vault-doc-versions.json'
 
 // Minor versions verified to serve versioned archives at
 // https://developer.hashicorp.com/vault/{docs,api-docs}/v{minor}.x/...
 // Vault 2.x uses the unversioned latest path on developer.hashicorp.com.
-export const VERSIONED_DOC_MINORS = new Set([
-  '1.15',
-  '1.16',
-  '1.17',
-  '1.18',
-  '1.19',
-  '1.20',
-  '1.21',
-])
+export const VERSIONED_DOC_MINORS = new Set(docVersions.versions)
+
+const VERSION_BIT_BY_MINOR = new Map(
+  docVersions.versions.map((ver, idx) => [ver, 1 << idx]),
+)
 
 const HASHICORP_VAULT_DOC_RE =
-  /^(https:\/\/developer\.hashicorp\.com\/vault\/(?:docs|api-docs))\/(?!v\d+\.\d+\.x\/)(.*)$/
+  /^(https:\/\/developer\.hashicorp\.com\/vault\/(docs|api-docs))\/(?!v\d+\.\d+\.x\/)([^#?]+)(.*)$/
+
+function hasArchivedDoc(section, rawPath, vaultVersion) {
+  const bit = VERSION_BIT_BY_MINOR.get(vaultVersion)
+  if (!bit) return false
+  const cleanPath = rawPath.replace(/\/+$/, '')
+  const mask = docVersions.paths[`${section}/${cleanPath}`] || 0
+  return (mask & bit) !== 0
+}
 
 /**
  * Rewrite an official developer.hashicorp.com Vault docs/api-docs URL to target
- * the selected Vault minor version archive when available. Non-HashiCorp URLs
- * (IBM Support KB, GitHub source) and 2.x versions are returned unchanged.
+ * the selected Vault minor version archive when that exact path is verified in
+ * the target archive. Moved/new pages, non-HashiCorp URLs (IBM Support KB,
+ * GitHub source), and 2.x versions are returned unchanged.
  */
 export function versionizeDocUrl(url, vaultVersion) {
   if (!url || typeof url !== 'string') return url
   if (!vaultVersion || !VERSIONED_DOC_MINORS.has(vaultVersion)) return url
   const m = HASHICORP_VAULT_DOC_RE.exec(url)
   if (!m) return url
-  return `${m[1]}/v${vaultVersion}.x/${m[2]}`
+  const [, prefix, section, path, suffix] = m
+  if (!hasArchivedDoc(section, path, vaultVersion)) return url
+  return `${prefix}/v${vaultVersion}.x/${path}${suffix}`
 }
 
 export function isVersionedDocUrl(url, vaultVersion) {
-  if (!url || !vaultVersion || !VERSIONED_DOC_MINORS.has(vaultVersion)) return false
-  return HASHICORP_VAULT_DOC_RE.test(url)
+  if (!url || typeof url !== 'string') return false
+  if (!vaultVersion || !VERSIONED_DOC_MINORS.has(vaultVersion)) return false
+  const m = HASHICORP_VAULT_DOC_RE.exec(url)
+  if (!m) return false
+  return hasArchivedDoc(m[2], m[3], vaultVersion)
 }
 
 /**

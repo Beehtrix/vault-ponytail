@@ -33,6 +33,19 @@ describe('versionizeDocUrl', () => {
     const gh = 'https://github.com/hashicorp/vault/blob/main/audit/backend_file.go'
     expect(versionizeDocUrl(gh, '1.18')).toBe(gh)
   })
+
+  it('keeps pages unchanged when missing or moved in the target archive', () => {
+    const upgradeAnalyzer = 'https://developer.hashicorp.com/vault/docs/ui/upgrade-path-analyzer'
+    expect(versionizeDocUrl(upgradeAnalyzer, '1.21')).toBe(upgradeAnalyzer)
+    expect(isVersionedDocUrl(upgradeAnalyzer, '1.21')).toBe(false)
+
+    const oldAutoload = 'https://developer.hashicorp.com/vault/docs/enterprise/license/autoloading'
+    expect(versionizeDocUrl(oldAutoload, '1.21')).toBe(oldAutoload)
+    expect(isVersionedDocUrl(oldAutoload, '1.21')).toBe(false)
+    expect(versionizeDocUrl(oldAutoload, '1.18')).toBe(
+      'https://developer.hashicorp.com/vault/docs/v1.18.x/enterprise/license/autoloading',
+    )
+  })
 })
 
 describe('getVersionCaveats', () => {
