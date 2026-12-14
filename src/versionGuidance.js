@@ -56,14 +56,14 @@ const VERSION_CAVEATS = [
     subsystems: ['audit'],
     since: '1.20',
     tag: 'Vault ≥1.20',
-    note: 'Vault 1.20+ enforces stricter audit file_path validation (disallowing unsafe path traversal/symlinks) and requires explicit allow_audit_log_prefixing when using log prefix options.',
+    note: 'Vault 1.20+ enforces stricter audit file_path validation (disallowing unsafe path traversal/symlinks). Starting in 1.20.1+ (not 1.20.0), file audit prefix options also require allow_audit_log_prefixing = true in server config.',
   },
   {
     id: 'audit-file-path-pre120',
     subsystems: ['audit'],
     until: '1.19',
     tag: 'Vault ≤1.19',
-    note: 'Audit file devices require a writable file_path (or "stdout"/"discard") owned by the vault user; verify parent directory permissions and logrotate copytruncate/SIGHUP handling.',
+    note: 'Audit file devices require a writable file_path (or "stdout"/"discard") owned by the vault user; patched releases (1.16.23+, 1.18.12+, 1.19.7+) also require allow_audit_log_prefixing = true when using file audit prefix options.',
   },
   {
     id: 'raft-mlock',
