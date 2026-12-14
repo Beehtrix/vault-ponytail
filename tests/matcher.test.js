@@ -397,7 +397,14 @@ describe('Tier 2 inner wrapped-error indexing', () => {
     expect(res[0].entry.tier).toBe(2)
     expect(res[0].entry.kind).toBe('err')
     expect(res[0].entry.subsystem).toBe('audit')
+    expect(res[0].entry.location).toBe('internal')
     expect(res[0].entry.title.toLowerCase()).toContain('file_path is required')
+
+    const authErr = analyze('auth methods cannot create root tokens')
+    expect(authErr.length).toBeGreaterThan(0)
+    expect(authErr[0].entry.tier).toBe(2)
+    expect(authErr[0].entry.kind).toBe('err')
+    expect(authErr[0].entry.subsystem).toBe('auth')
 
     const raftErr = analyze('cannot provide both a leader_api_addr and auto_join')
     expect(raftErr.length).toBeGreaterThan(0)

@@ -39,15 +39,16 @@ NOISE_RES = [
 ]
 
 EXTERNAL_HINTS = re.compile(
-    r'\b(?:is required|must be|cannot be empty|not allowed|permission denied|unauthorized|forbidden|'
-    r'invalid|malformed|expired|revoked|missing|unsupported|not found|already exists|already in use|'
-    r'does not exist|does not match|too (?:large|small|long|short|many)|exceeds|quota|rate limit|'
-    r'locked out|connection|timeout|timed out|certificate|tls|x509|kms|hsm|pkcs11|ldap|oidc|jwt|aws|gcp|azure|kubernetes)\b',
+    r'\b(?:connection|timeout|timed out|refused|unreachable|network|socket|dial|dns|eof|'
+    r'certificate|tls|x509|kms|hsm|pkcs11|ldap|oidc|jwt|saml|aws|gcp|azure|kubernetes|consul|'
+    r'postgres|mysql|dynamodb|s3|gcs|disk|no space|read-only file system|i/o error|'
+    r'http\s+[45]\d\d|upstream|remote\s+(?:host|server|peer))\b',
     re.I,
 )
 INTERNAL_HINTS = re.compile(
     r'\b(?:barrier|storage|raft|snapshot|wal|merkle|replication|seal|unseal|shamir|core|keyring|'
-    r'mount table|lease|expiration|rollback|marshal|unmarshal|protobuf|corrupt|inconsistent|deadlock)\b',
+    r'mount table|lease|expiration|rollback|marshal|unmarshal|protobuf|corrupt|inconsistent|deadlock|'
+    r'is required|must be|cannot be empty|policy|namespace|audit|token|mount|role|entity|alias)\b',
     re.I,
 )
 
@@ -61,35 +62,36 @@ def classify_subsystem(root_dir, rel_path, msg):
     if "raft-src" in root_dir:
         return "raft"
 
-    if p.startswith("audit/") or "/audit/" in p or "audit" in os.path.basename(p):
+    base = os.path.basename(p)
+    if p.startswith("audit/") or "/audit/" in p or "audit" in base:
         return "audit"
-    if "physical/raft" in p or "raft" in os.path.basename(p) or "autopilot" in p:
+    if "physical/raft" in p or "raft" in base or "autopilot" in p:
         return "raft"
-    if p.startswith("physical/") or "storage" in os.path.basename(p):
+    if p.startswith("physical/") or "storage" in base:
         return "storage"
     if "builtin/logical/pki" in p or "/pki/" in p:
         return "pki"
     if "builtin/logical/transit" in p or "/transit/" in p:
         return "transit"
-    if "builtin/credential/" in p or "/auth/" in p or "mfa" in p or "login" in os.path.basename(p):
+    if "builtin/credential/" in p or "/auth/" in p or "mfa" in p or "login" in base or "auth method" in m:
         return "auth"
-    if "shamir" in p or "seal" in os.path.basename(p) or "barrier" in os.path.basename(p) or "unseal" in m:
+    if "shamir" in p or "seal" in base or "barrier" in base or "unseal" in m:
         return "seal"
-    if "identity" in p or "entity" in os.path.basename(p) or "alias" in os.path.basename(p):
+    if "identity" in p or "entity" in base or "alias" in base:
         return "identity"
-    if "token" in os.path.basename(p) or "expiration" in os.path.basename(p) or "lease" in os.path.basename(p):
+    if "token" in base or "expiration" in base or "lease" in base:
         return "token"
     if "replication" in p:
         return "replication"
-    if "plugins/" in p or "plugin" in os.path.basename(p):
+    if "plugins/" in p or "plugin" in base:
         return "plugin"
-    if "tls" in os.path.basename(p) or "x509" in m or "certificate" in m:
+    if "tls" in base or "x509" in m or "certificate" in m:
         return "tls"
-    if "cluster" in os.path.basename(p) or "forward" in os.path.basename(p) or "ha" in os.path.basename(p) or "leader" in m:
+    if "cluster" in base or "forward" in base or re.search(r'(?:^|_)ha(?:_|\.)', base) or "leader" in m:
         return "ha"
     if "namespace" in m or "license" in m or "sentinel" in m or "control group" in m:
         return "enterprise"
-    if "policy" in os.path.basename(p) or "acl" in os.path.basename(p):
+    if "policy" in base or "acl" in base:
         return "auth"
     return "core"
 
