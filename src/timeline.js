@@ -126,6 +126,7 @@ export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumb
     subsystem: r.entry.subsystem,
     location: r.entry.location,
     isTier2: r.entry.tier === 2,
+    kind: r.entry.kind || 'log',
     rankIdx,
     regexes: compileResultPatterns(r),
     matchedLines: r.matchedLines || [],
@@ -189,11 +190,16 @@ export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumb
       }
       if (!tier1Matched && tier2Results.length > 0) {
         // Mirror matcher.js: Tier 2 only counts lines not covered by Tier 1,
-        // and assigns each line to at most one Tier 2 template.
-        const assigned =
-          tier2Results.find((cr) => cr.matchedLineSet.has(norm)) ||
-          tier2Results.find((cr) => cr.regexes.some((re) => re.test(norm)))
-        if (assigned) recordHit(assigned, lineNumber, ts)
+        // and may attribute a wrapped line to both an outer log template and an inner error.
+        const exactHits = tier2Results.filter((cr) => cr.matchedLineSet.has(norm))
+        if (exactHits.length > 0) {
+          for (const cr of exactHits) recordHit(cr, lineNumber, ts)
+        } else {
+          const logHit = tier2Results.find((cr) => cr.kind !== 'err' && cr.regexes.some((re) => re.test(norm)))
+          const errHit = tier2Results.find((cr) => cr.kind === 'err' && cr.regexes.some((re) => re.test(norm)))
+          if (logHit) recordHit(logHit, lineNumber, ts)
+          if (errHit) recordHit(errHit, lineNumber, ts)
+        }
       }
     }
   }

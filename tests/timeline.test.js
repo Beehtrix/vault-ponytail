@@ -248,4 +248,21 @@ describe('buildTicketMarkdown with timeline & large logs', () => {
     const bbTl = analyzeTimeline(backToBack, bbResults)
     expect(bbTl.byId['token-permission-denied'].count).toBe(2)
   })
+
+  it('records first occurrence on line 1 for both outer log wrapper and inner wrapped error', () => {
+    const log = [
+      '2024-05-01T10:00:00Z [ERROR] secrets.system.system_cadac0ac: enable audit mount failed: path=file/ error="file_path is required"',
+      '2024-05-01T10:01:00Z [ERROR] secrets.system.system_cadac0ac: enable audit mount failed: path=file2/ error="custom error"',
+    ].join('\n')
+    const results = analyze(log, { limit: 5 })
+    const tl = analyzeTimeline(log, results)
+    const outer = results.find((r) => r.entry.tier === 2 && r.entry.kind === 'log' && /enable audit mount failed/i.test(r.entry.title))
+    const inner = results.find((r) => r.entry.tier === 2 && r.entry.kind === 'err' && /file_path is required/i.test(r.entry.title))
+    expect(outer).toBeDefined()
+    expect(inner).toBeDefined()
+    expect(tl.byId[outer.entry.id].firstLine).toBe(1)
+    expect(tl.byId[outer.entry.id].count).toBe(2)
+    expect(tl.byId[inner.entry.id].firstLine).toBe(1)
+    expect(tl.byId[inner.entry.id].count).toBe(1)
+  })
 })
