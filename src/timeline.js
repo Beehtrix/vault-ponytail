@@ -195,10 +195,33 @@ export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumb
         if (exactHits.length > 0) {
           for (const cr of exactHits) recordHit(cr, lineNumber, ts)
         } else {
-          const logHit = tier2Results.find((cr) => cr.kind !== 'err' && cr.regexes.some((re) => re.test(norm)))
-          const errHit = tier2Results.find((cr) => cr.kind === 'err' && cr.regexes.some((re) => re.test(norm)))
-          if (logHit) recordHit(logHit, lineNumber, ts)
-          if (errHit) recordHit(errHit, lineNumber, ts)
+          const findSpan = (cr) => {
+            for (const re of cr.regexes) {
+              const m = re.exec(norm)
+              if (m) return { cr, start: m.index, end: m.index + m[0].length }
+            }
+            return null
+          }
+          let logHit = null
+          let errHit = null
+          for (const cr of tier2Results) {
+            if (cr.kind !== 'err' && !logHit) logHit = findSpan(cr)
+            else if (cr.kind === 'err' && !errHit) errHit = findSpan(cr)
+            if (logHit && errHit) break
+          }
+          if (logHit && errHit) {
+            const overlaps = logHit.start < errHit.end && errHit.start < logHit.end
+            if (!overlaps) {
+              recordHit(logHit.cr, lineNumber, ts)
+              recordHit(errHit.cr, lineNumber, ts)
+            } else {
+              recordHit(logHit.cr.rankIdx <= errHit.cr.rankIdx ? logHit.cr : errHit.cr, lineNumber, ts)
+            }
+          } else if (logHit) {
+            recordHit(logHit.cr, lineNumber, ts)
+          } else if (errHit) {
+            recordHit(errHit.cr, lineNumber, ts)
+          }
         }
       }
     }
