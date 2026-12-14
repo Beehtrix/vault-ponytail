@@ -207,7 +207,7 @@ export function buildTicketMarkdown({
         entry.subsystem,
         LOCATION_LABEL[entry.location] || entry.location,
         ...(entry.enterprise ? ['Enterprise'] : []),
-        ...(entry.tier === 2 ? ['Auto-indexed'] : []),
+        ...(entry.tier === 2 ? [entry.kind === 'err' ? 'Inner error' : 'Auto-indexed'] : []),
         ...(stat?.isFirstInCascade && results.length > 1 ? ['First in cascade'] : []),
         ...(stat && stat.count > 1 ? [`×${stat.count.toLocaleString()} occurrences`] : []),
         `${confidence}% match`,

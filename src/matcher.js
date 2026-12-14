@@ -1,5 +1,6 @@
 import defaultCatalog from './data/vault-errors.json'
 import defaultLogIndex from './data/vault-log-index.json'
+import defaultInnerErrors from './data/vault-inner-errors.json'
 import { SUBSYSTEM_GUIDANCE } from './subsystemGuidance.js'
 
 const ANSI_RE = /\x1b\[[0-9;?]*[ -\/]*[@-~]/g
@@ -235,31 +236,42 @@ function compileTemplate(msg) {
   const escaped = parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*?')
   const withoutLogger = parts.join('').replace(/^[a-z][\w-]*(?:\.[\w-]+)*:\s*/i, '')
   const staticLen = withoutLogger.replace(/[^a-z0-9]/gi, '').length
-  return { re: new RegExp(escaped, 'i'), staticLen }
+  const anchor = parts.reduce((best, p) => (p.length > best.length ? p : best), '').toLowerCase()
+  return { re: new RegExp(escaped, 'i'), staticLen, anchor }
 }
 
-const compiledLogIndex = defaultLogIndex.entries.map((rec, i) => {
-  const { re, staticLen } = compileTemplate(rec.m)
+function buildCompiledTier2Item(rec, idx, kind, idPrefix) {
+  const { re, staticLen, anchor } = compileTemplate(rec.m)
   const cleanTitle = rec.m.replace(FORMAT_VERB_RE, '<…>').replace(/[:\s]+$/, '')
   const slug = cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36)
-  const id = `auto-${rec.s}-${slug}-${i}`
-  return { rec, idx: i, id, re, staticLen, cleanTitle }
-})
+  const id = `${idPrefix}-${rec.s}-${slug}-${idx}`
+  return { rec, idx, kind, id, re, staticLen, anchor, cleanTitle }
+}
+
+const compiledLogIndex = [
+  ...defaultLogIndex.entries.map((rec, i) => buildCompiledTier2Item(rec, i, 'log', 'auto')),
+  ...defaultInnerErrors.entries.map((rec, i) => buildCompiledTier2Item(rec, i, 'err', 'auto-err')),
+]
 
 const compiledLogIndexById = new Map(compiledLogIndex.map((item) => [item.id, item]))
 
 function synthesizeTier2Entry(item) {
-  const { rec, id, cleanTitle } = item
+  const { rec, id, kind, cleanTitle } = item
   const guide = SUBSYSTEM_GUIDANCE[rec.s] || SUBSYSTEM_GUIDANCE.core
+  const summary =
+    kind === 'err'
+      ? `Matched a known Vault inner error (${rec.s} subsystem) often wrapped inside server logs or returned by the Vault CLI/API. Review the ranked KB & docs and subsystem triage steps below.`
+      : `Matched a known Vault${rec.e ? ' Enterprise' : ''} ${rec.lv.toUpperCase()} server log message in the ${rec.s} subsystem. Review the ranked KB & docs and subsystem triage steps below.`
   return {
     id,
     tier: 2,
+    kind,
     title: cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1),
     subsystem: rec.s,
     enterprise: Boolean(rec.e),
     location: rec.l,
     patterns: [rec.m],
-    summary: `Matched a known Vault${rec.e ? ' Enterprise' : ''} ${rec.lv.toUpperCase()} server log message in the ${rec.s} subsystem. Review the ranked KB & docs and subsystem triage steps below.`,
+    summary,
     internal_causes: guide.internal_causes,
     external_causes: guide.external_causes,
     troubleshooting_steps: guide.troubleshooting_steps,
@@ -272,6 +284,7 @@ export function getIndexedLogRecords() {
   return compiledLogIndex.map((item) => ({
     id: item.id,
     idx: item.idx,
+    kind: item.kind,
     message: item.rec.m,
     title: item.cleanTitle.charAt(0).toUpperCase() + item.cleanTitle.slice(1),
     subsystem: item.rec.s,
@@ -286,42 +299,82 @@ export function getTier2EntryById(id) {
   return item ? synthesizeTier2Entry(item) : null
 }
 
+function isBetterTier2Hit(candidate, current) {
+  if (!current) return true
+  if (candidate.score !== current.score) return candidate.score > current.score
+  if (candidate.item.staticLen !== current.item.staticLen) {
+    return candidate.item.staticLen > current.item.staticLen
+  }
+  return !candidate.item.rec.e && Boolean(current.item.rec.e)
+}
+
+function spansOverlap(a, b) {
+  return a.start < b.end && b.start < a.end
+}
+
 function matchTier2(lines, unmatchedLines) {
   if (unmatchedLines.length === 0) return []
-  const byItem = new Map()
-  for (const line of unmatchedLines) {
-    const lineSub = loggerSubsystem(line)
-    let best = null
-    for (const item of compiledLogIndex) {
-      if (!item.re.test(line)) continue
-      const loggerAffinity = lineSub === item.rec.s
-      const score = Math.min(0.48 + Math.min(item.staticLen / 200, 0.25) + (loggerAffinity ? 0.05 : 0), 0.78)
-      const better =
-        !best ||
-        score > best.score ||
-        (score === best.score && item.staticLen > best.item.staticLen) ||
-        (score === best.score && item.staticLen === best.item.staticLen && !item.rec.e && Boolean(best.item.rec.e))
-      if (better) {
-        best = { item, score }
-      }
-    }
-    if (!best) continue
-    const existing = byItem.get(best.item.idx)
+  const byId = new Map()
+  const recordHit = (hit, line) => {
+    const existing = byId.get(hit.item.id)
     if (existing) {
       existing.matchedLines.push(line)
-      if (best.score > existing.score) existing.score = best.score
+      if (hit.score > existing.score) existing.score = hit.score
     } else {
-      byItem.set(best.item.idx, {
-        entry: synthesizeTier2Entry(best.item),
-        score: best.score,
+      byId.set(hit.item.id, {
+        entry: synthesizeTier2Entry(hit.item),
+        score: hit.score,
         regexHits: 1,
         overlap: 1,
-        matchedPatterns: [best.item.rec.m],
+        matchedPatterns: [hit.item.rec.m],
         matchedLines: [line],
       })
     }
   }
-  return [...byItem.values()]
+
+  for (const line of unmatchedLines) {
+    const lineLower = line.toLowerCase()
+    const lineSub = loggerSubsystem(line)
+    let bestLog = null
+    let bestErr = null
+
+    for (const item of compiledLogIndex) {
+      if (item.anchor && !lineLower.includes(item.anchor)) continue
+      const m = item.re.exec(line)
+      if (!m) continue
+      const loggerAffinity = lineSub === item.rec.s
+      const deepest = m.index / Math.max(line.length, 1)
+      const score = Math.min(
+        0.48 +
+          Math.min(item.staticLen / 200, 0.25) +
+          (loggerAffinity ? 0.05 : 0) +
+          (item.kind === 'err' ? 0.03 * deepest : 0),
+        0.78,
+      )
+      const candidate = { item, score, start: m.index, end: m.index + m[0].length }
+      if (item.kind === 'err') {
+        if (isBetterTier2Hit(candidate, bestErr)) bestErr = candidate
+      } else if (isBetterTier2Hit(candidate, bestLog)) {
+        bestLog = candidate
+      }
+    }
+
+    if (bestLog && bestErr) {
+      if (!spansOverlap(bestLog, bestErr)) {
+        recordHit(bestLog, line)
+        recordHit(bestErr, line)
+      } else if (isBetterTier2Hit(bestErr, bestLog) && bestErr.score > bestLog.score) {
+        recordHit(bestErr, line)
+      } else {
+        recordHit(bestLog, line)
+      }
+    } else if (bestLog) {
+      recordHit(bestLog, line)
+    } else if (bestErr) {
+      recordHit(bestErr, line)
+    }
+  }
+  return [...byId.values()]
 }
 
 const PATH_SUBSYSTEMS = [
@@ -501,3 +554,4 @@ export function analyze(text, { catalog = defaultCatalog, limit = 5, minScore = 
 
 export const catalog = defaultCatalog
 export const logIndex = defaultLogIndex
+export const innerErrorIndex = defaultInnerErrors

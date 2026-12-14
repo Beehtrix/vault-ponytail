@@ -377,3 +377,32 @@ describe('Tier 3 smart NoMatch fallback', async () => {
     expect(hits[0].article.url).toMatch(/^https:\/\//)
   })
 })
+
+describe('Tier 2 inner wrapped-error indexing', () => {
+  it('surfaces both the outer log wrapper and inner root-cause error on wrapped server logs', () => {
+    const line = '[ERROR] secrets.system.system_cadac0ac: enable audit mount failed: path=file/ error="file_path is required"'
+    const res = analyze(line, { limit: 5 })
+    const outer = res.find((r) => r.entry.tier === 2 && r.entry.kind === 'log' && /enable audit mount failed/i.test(r.entry.title))
+    const inner = res.find((r) => r.entry.tier === 2 && r.entry.kind === 'err' && /file_path is required/i.test(r.entry.title))
+    expect(outer).toBeDefined()
+    expect(inner).toBeDefined()
+    expect(inner.entry.subsystem).toBe('audit')
+    expect(inner.entry.id).toMatch(/^auto-err-audit-/)
+  })
+
+  it('matches standalone CLI/API inner errors directly without an outer logger wrapper', () => {
+    const cliErr = 'Error enabling: Error making API request.\n\nCode: 400. Errors:\n\n* file_path is required'
+    const res = analyze(cliErr)
+    expect(res.length).toBeGreaterThan(0)
+    expect(res[0].entry.tier).toBe(2)
+    expect(res[0].entry.kind).toBe('err')
+    expect(res[0].entry.subsystem).toBe('audit')
+    expect(res[0].entry.title.toLowerCase()).toContain('file_path is required')
+
+    const raftErr = analyze('cannot provide both a leader_api_addr and auto_join')
+    expect(raftErr.length).toBeGreaterThan(0)
+    expect(raftErr[0].entry.tier).toBe(2)
+    expect(raftErr[0].entry.kind).toBe('err')
+    expect(raftErr[0].entry.subsystem).toBe('raft')
+  })
+})

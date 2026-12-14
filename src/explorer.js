@@ -45,6 +45,8 @@ export const EXPLORER_COUNTS = {
   playbooks: catalog.entries.length,
   enterprisePlaybooks: catalog.entries.filter((e) => e.enterprise).length,
   indexedLogs: indexedLogs.length,
+  serverLogs: indexedLogs.filter((r) => r.kind !== 'err').length,
+  innerErrors: indexedLogs.filter((r) => r.kind === 'err').length,
   enterpriseLogs: indexedLogs.filter((r) => r.enterprise).length,
   articles: allArticles.length,
   kbArticles: allArticles.filter((a) => a.source === 'kb').length,
@@ -146,6 +148,7 @@ export function searchIndexedLogs({
   subsystem = 'all',
   location = 'all',
   level = 'all',
+  kind = 'all',
   enterpriseOnly = false,
 } = {}) {
   const { phrase, parts } = queryTerms(query)
@@ -156,6 +159,7 @@ export function searchIndexedLogs({
     if (subsystem !== 'all' && rec.subsystem !== subsystem) continue
     if (location !== 'all' && rec.location !== location) continue
     if (level !== 'all' && rec.level !== level) continue
+    if (kind !== 'all' && rec.kind !== kind) continue
     if (enterpriseOnly && !rec.enterprise) continue
 
     if (!phrase) {
@@ -216,6 +220,7 @@ export function searchArticles({ query = '', source = 'all', section = 'all' } =
 const VALID_TABS = new Set(['playbooks', 'logs', 'articles'])
 const VALID_LOCATIONS = new Set(['internal', 'external', 'both'])
 const VALID_LEVELS = new Set(['error', 'warn'])
+const VALID_KINDS = new Set(['log', 'err'])
 const VALID_SOURCES = new Set(['kb', 'docs'])
 const PLAYBOOK_SUBSYSTEM_SET = new Set(PLAYBOOK_SUBSYSTEMS)
 const LOG_SUBSYSTEM_SET = new Set(INDEXED_LOG_SUBSYSTEMS)
@@ -265,6 +270,10 @@ export function parseExplorerHash(hash) {
     if (lvl && VALID_LEVELS.has(lvl) && tab === 'logs') {
       filters.level = lvl
     }
+    const kind = params.get('kind')
+    if (kind && VALID_KINDS.has(kind) && tab === 'logs') {
+      filters.kind = kind
+    }
     const ent = params.get('enterprise')
     if ((ent === '1' || ent === 'true') && tab !== 'articles') {
       filters.enterpriseOnly = true
@@ -307,6 +316,9 @@ export function buildExplorerHash({ tab = 'playbooks', query = '', filters = {} 
     }
     if (filters.level && filters.level !== 'all' && activeTab === 'logs') {
       params.set('level', filters.level)
+    }
+    if (filters.kind && filters.kind !== 'all' && activeTab === 'logs') {
+      params.set('kind', filters.kind)
     }
     if (filters.enterpriseOnly && activeTab !== 'articles') {
       params.set('enterprise', '1')
