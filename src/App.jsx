@@ -416,6 +416,7 @@ function App() {
             onTryExample={tryExampleInAnalyzer}
             checkedById={checkedById}
             onToggleStep={toggleStep}
+            vaultVersion={vaultVersion}
           />
         </main>
       ) : (
@@ -595,6 +596,7 @@ function App() {
               input={analyzedInput}
               checkedSteps={checkedById.__nomatch__}
               onToggleStep={(i) => toggleStep('__nomatch__', i)}
+              vaultVersion={vaultVersion}
             />
           )}
           {results && results.length > 0 && (
@@ -611,6 +613,7 @@ function App() {
                   timelineStat={timeline?.byId?.[r.entry.id]}
                   showFirstBadge={results.length > 1}
                   spansMultipleDays={spansMultipleDays}
+                  vaultVersion={vaultVersion}
                 />
               ))}
             </>
