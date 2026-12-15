@@ -266,3 +266,23 @@ describe('buildTicketMarkdown with timeline & large logs', () => {
     expect(tl.byId[inner.entry.id].count).toBe(1)
   })
 })
+
+describe('analyzeTimeline: JSON-format server logs', () => {
+  it('places JSON log lines on the timeline with their level, timestamp and matched card', () => {
+    const line = (ts, level, module, message, extra = {}) =>
+      JSON.stringify({ '@level': level, '@message': message, '@module': module, '@timestamp': ts, ...extra })
+    const log = [
+      line('2024-05-01T10:00:00.000Z', 'info', 'core', 'security barrier not initialized'),
+      line('2024-05-01T10:00:05.000Z', 'error', 'core', 'failed to unseal', { error: 'fetching stored unseal keys failed' }),
+      line('2024-05-01T10:00:10.000Z', 'error', 'core', 'failed to unseal', { error: 'fetching stored unseal keys failed' }),
+    ].join('\n')
+    const results = analyze(log, { limit: Infinity })
+    const tl = analyzeTimeline(log, results)
+    expect(tl.errorLines).toBe(2)
+    expect(tl.infoLines).toBe(1)
+    expect(tl.durationMs).toBe(10_000)
+    const top = tl.byId[results[0].entry.id]
+    expect(top.count).toBe(2)
+    expect(top.firstLine).toBe(2)
+  })
+})

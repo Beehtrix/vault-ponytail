@@ -1,7 +1,49 @@
 // Client-side redaction for Vault logs before pasting into tickets (Jira, Zendesk, Slack).
 // Runs in a fixed order from most-specific (PEM keys, JWTs, Vault tokens, ARNs) to generic (IPs, emails).
 
+// Value half of a `key: value` / `key=value` secret: a double- or single-quoted string (kept on one line),
+// or a bare word. Never re-redacts a value that is already a [REDACTED_*] placeholder.
+const SECRET_VALUE = String.raw`(?:("(?!\[REDACTED_)(?:\\.|[^"\\\r\n])+("|$))|('(?!\[REDACTED_)(?:\\.|[^'\\\r\n])+('|$))|(?!\[REDACTED_|["'])([^\s"',}]+))`
+
+function replaceSecretValue(_, prefix, dq, dqEnd, sq, sqEnd) {
+  if (dq) return `${prefix}"[REDACTED_SECRET]${dqEnd}`
+  if (sq) return `${prefix}'[REDACTED_SECRET]${sqEnd}`
+  const isJsonKey = /^"[^"]+"\s*:\s*$/.test(prefix)
+  return isJsonKey ? `${prefix}"[REDACTED_SECRET]"` : `${prefix}[REDACTED_SECRET]`
+}
+
+// Field names whose value is always a secret, in any `key: value` / `key=value` form.
+const SECRET_KEYS = [
+  'VAULT_TOKEN', 'client_token', 'secret_id', 'client_secret', 'password', 'passwd', 'api_key',
+  'access_key', 'private_key', 'secret_key', 'secret_access_key', 'aws_secret_access_key',
+  'unseal_key', 'recovery_key', 'consul_token',
+]
+
+const UNSEAL_KEY = '[REDACTED_UNSEAL_KEY]'
+
 const RULES = [
+  {
+    // `vault operator init` text output: "Unseal Key 1: <b64>" / "Recovery Key 1: <b64>"
+    key: 'unseal_key',
+    label: 'unseal key',
+    re: /^([ \t]*(?:Unseal|Recovery) Key \d+:[ \t]*)(?!\[REDACTED_)\S+/gim,
+    replace: (_, prefix) => `${prefix}${UNSEAL_KEY}`,
+  },
+  {
+    // `vault operator init -format=json`: one count per key in the array
+    key: 'unseal_key',
+    label: 'unseal key',
+    re: /("(?:unseal|recovery)_keys_(?:b64|hex)"\s*:\s*\[)([^\]]*)(\])/gi,
+    replace: (_, open, body, close) => `${open}${body.replace(/"(?:\\.|[^"\\])*"/g, `"${UNSEAL_KEY}"`)}${close}`,
+    count: (_, open, body) => (body.match(/"(?:\\.|[^"\\])*"/g) || []).length,
+  },
+  {
+    // A key share typed on the command line: `vault operator unseal <key>`
+    key: 'unseal_key',
+    label: 'unseal key',
+    re: /(\bvault\s+operator\s+unseal(?:\s+-\S+)*\s+)(?!\[REDACTED_)([A-Za-z0-9+/=]{16,})/g,
+    replace: (_, prefix) => `${prefix}${UNSEAL_KEY}`,
+  },
   {
     key: 'private_key',
     label: 'private key',
@@ -25,7 +67,7 @@ const RULES = [
   {
     key: 'auth_header',
     label: 'auth header',
-    re: /(["']?X-Vault-Token["']?[ \t]*:[ \t]*)(?:("(?!\[REDACTED_)(?:\\.|[^"\\\r\n])+")|('(?!\[REDACTED_)(?:\\.|[^'\\\r\n])+')|(?!\[REDACTED_|["'])([^\s"',}\]]+))/gi,
+    re: /(["']?X-(?:Vault|Consul|Nomad)-Token["']?[ \t]*:[ \t]*)(?:("(?!\[REDACTED_)(?:\\.|[^"\\\r\n])+")|('(?!\[REDACTED_)(?:\\.|[^'\\\r\n])+')|(?!\[REDACTED_|["'])([^\s"',}\]]+))/gi,
     replace: (_, prefix, dq, sq) => {
       if (dq) return `${prefix}"[REDACTED_VAULT_TOKEN]"`
       if (sq) return `${prefix}'[REDACTED_VAULT_TOKEN]'`
@@ -53,13 +95,16 @@ const RULES = [
   {
     key: 'secret_kv',
     label: 'secret field',
-    re: /(["']?\b(?:VAULT_TOKEN|client_token|secret_id|client_secret|password|passwd|api_key|access_key|private_key)\b["']?[ \t]*[:=][ \t]*)(?:("(?!\[REDACTED_)(?:\\.|[^"\\\r\n])+("|$))|('(?!\[REDACTED_)(?:\\.|[^'\\\r\n])+('|$))|(?!\[REDACTED_|["'])([^\s"',}]+))/gim,
-    replace: (_, prefix, dq, dqEnd, sq, sqEnd) => {
-      if (dq) return `${prefix}"[REDACTED_SECRET]${dqEnd}`
-      if (sq) return `${prefix}'[REDACTED_SECRET]${sqEnd}`
-      const isJsonKey = /^"[^"]+"\s*:\s*$/.test(prefix)
-      return isJsonKey ? `${prefix}"[REDACTED_SECRET]"` : `${prefix}[REDACTED_SECRET]`
-    },
+    re: new RegExp(String.raw`(["']?\b(?:${SECRET_KEYS.join('|')})\b["']?[ \t]*[:=][ \t]*)${SECRET_VALUE}`, 'gim'),
+    replace: replaceSecretValue,
+  },
+  {
+    // A bare `token` field is only a secret as an assignment (HCL/logfmt `token = ...`) or a JSON key
+    // (`"token": ...`), so prose such as "failed to lookup token: invalid accessor" stays readable.
+    key: 'secret_kv',
+    label: 'secret field',
+    re: new RegExp(String.raw`((?:["']token["'][ \t]*:|\btoken[ \t]*=)[ \t]*)${SECRET_VALUE}`, 'gim'),
+    replace: replaceSecretValue,
   },
   {
     key: 'email',
@@ -91,7 +136,8 @@ export function redactText(input) {
 
   for (const rule of RULES) {
     out = out.replace(rule.re, (...args) => {
-      counts[rule.key] = (counts[rule.key] || 0) + 1
+      const n = rule.count ? rule.count(...args) : 1
+      if (n > 0) counts[rule.key] = (counts[rule.key] || 0) + n
       return rule.replace(...args)
     })
   }

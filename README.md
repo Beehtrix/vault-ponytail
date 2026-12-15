@@ -14,7 +14,11 @@ Everything runs in the browser. Nothing you paste leaves the page.
 - A Vault version selector (1.15.x through the latest release) filters out matches for errors that do not
   exist in the selected version. Entries whose error string was introduced after 1.15 show a `v≥x.y` badge.
 - Input is normalized before matching: ANSI color codes, syslog/journald prefixes, RFC 3339 timestamps,
-  and hclog levels (`[ERROR]`, `level=error`) are stripped.
+  and hclog levels (`[ERROR]`, `level=error`) are stripped. JSON server logs (`log_format = "json"`) are
+  rewritten into hclog's text form (`core: failed to unseal: error="…"`), so both formats match the same way.
+- Ticket export redacts secrets before you copy: Vault tokens, unseal and recovery keys (text and JSON
+  `vault operator init` output), PEM private keys, JWTs, AWS keys and secret keys, password/secret/token
+  fields, emails and IP addresses.
 - Each match card shows:
   - the subsystem (`seal`, `raft`, `storage`, `tls`, `ha`, `token`, ...)
   - an **Internal / External / Both** indicator

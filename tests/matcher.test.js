@@ -413,3 +413,53 @@ describe('Tier 2 inner wrapped-error indexing', () => {
     expect(raftErr[0].entry.subsystem).toBe('raft')
   })
 })
+
+describe('JSON-format server logs (log_format = "json")', () => {
+  const jsonLine = (obj) => JSON.stringify(obj)
+
+  it('rewrites a hclog JSON line into "module: message: key=value" form', () => {
+    const line = jsonLine({
+      '@level': 'error',
+      '@message': 'failed to unseal',
+      '@module': 'core',
+      '@timestamp': '2024-05-01T10:00:00.000000Z',
+      error: 'fetching stored unseal keys failed',
+    })
+    expect(normalizeLine(line)).toBe('core: failed to unseal: error="fetching stored unseal keys failed"')
+  })
+
+  it('handles JSON lines behind a journald prefix and lines without a module', () => {
+    const line = `Nov 26 16:52:01 vault-0 vault[1234]: ${jsonLine({ '@level': 'warn', '@message': 'heartbeat timeout reached', '@timestamp': '2024-11-26T16:52:01Z' })}`
+    expect(normalizeLine(line)).toBe('heartbeat timeout reached')
+  })
+
+  it('leaves JSON that is not a Vault server log line alone', () => {
+    const audit = jsonLine({ type: 'response', request: { path: 'sys/health' } })
+    expect(normalizeLine(audit)).toBe(audit)
+    expect(normalizeLine('{not json')).toBe('{not json')
+  })
+
+  it('gives JSON lines the same top match as the equivalent text line', () => {
+    const text = '2024-05-01T10:00:00.000Z [ERROR] core: failed to unseal: error="fetching stored unseal keys failed"'
+    const json = jsonLine({
+      '@level': 'error',
+      '@message': 'failed to unseal',
+      '@module': 'core',
+      '@timestamp': '2024-05-01T10:00:00.000Z',
+      error: 'fetching stored unseal keys failed',
+    })
+    const [fromText] = analyze(text)
+    const [fromJson] = analyze(json)
+    expect(fromJson.entry.id).toBe(fromText.entry.id)
+    expect(fromJson.confidence).toBe(fromText.confidence)
+  })
+
+  it('matches Tier 2 indexed log messages in JSON form', () => {
+    const msg = "Error enabling audit device: audit type missing. Valid types include 'file', 'socket' and 'syslog'."
+    const json = jsonLine({ '@level': 'error', '@message': msg, '@module': 'audit', '@timestamp': '2024-05-01T10:00:00Z' })
+    const [top] = analyze(json)
+    expect(top).toBeDefined()
+    expect(top.entry.tier).toBe(2)
+    expect(top.entry.subsystem).toBe('audit')
+  })
+})
