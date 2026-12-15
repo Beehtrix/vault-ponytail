@@ -3,6 +3,7 @@ import Checklist from './Checklist.jsx'
 import { rankArticles } from '../articles.js'
 import { formatShortTime } from '../timeline.js'
 import { buildPlaybookUrl } from '../explorer.js'
+import { getVersionCaveats, isVersionedDocUrl, versionizeDocUrl } from '../versionGuidance.js'
 
 const LOCATION_LABEL = { internal: 'Internal', external: 'External', both: 'Both' }
 const LOCATION_HINT = {
@@ -21,6 +22,7 @@ function ResultCard({
   showFirstBadge = false,
   spansMultipleDays = false,
   referenceMode = false,
+  vaultVersion = null,
 }) {
   const { entry, confidence, matchedLines } = result
   const [open, setOpen] = useState(defaultOpen)
@@ -29,6 +31,7 @@ function ResultCard({
     () => rankArticles(entry, matchedLines.join('\n')),
     [entry, matchedLines],
   )
+  const caveats = useMemo(() => getVersionCaveats(entry, vaultVersion), [entry, vaultVersion])
 
   const copyLink = () => {
     const url = buildPlaybookUrl(entry.id)
@@ -95,6 +98,19 @@ function ResultCard({
 
       <p className="summary">{entry.summary}</p>
 
+      {caveats.length > 0 && (
+        <div className="version-caveats" role="note" aria-label={`Vault ${vaultVersion}.x behavior caveats`}>
+          <div className="version-caveats-title">Version caveats (Vault {vaultVersion}.x)</div>
+          <ul>
+            {caveats.map((c) => (
+              <li key={c.id}>
+                <span className="version-caveat-tag">{c.tag}</span> {c.note}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {timelineStat && (timelineStat.firstTimestamp || timelineStat.firstLine) && (
         <div className="occurrence-meta">
           {timelineStat.firstTimestamp && (
@@ -152,24 +168,35 @@ function ResultCard({
         <div className="articles">
           <h4>Related KB &amp; docs</h4>
           <ol>
-            {articles.map(({ article }) => (
-              <li key={article.url}>
-                <span className={`article-tag article-tag-${article.source}`}>
-                  {article.source === 'kb' ? 'KB' : 'Docs'}
-                </span>
-                <a href={article.url} target="_blank" rel="noreferrer">{article.title}</a>
-                {article.source !== 'kb' && (
-                  <span className="muted article-section">{article.section}</span>
-                )}
-              </li>
-            ))}
+            {articles.map(({ article }) => {
+              const href = versionizeDocUrl(article.url, vaultVersion)
+              const pinned = isVersionedDocUrl(article.url, vaultVersion)
+              return (
+                <li key={article.url}>
+                  <span className={`article-tag article-tag-${article.source}`}>
+                    {article.source === 'kb' ? 'KB' : 'Docs'}
+                  </span>
+                  <a href={href} target="_blank" rel="noopener noreferrer">{article.title}</a>
+                  {pinned && (
+                    <span className="version-link-pill" title={`Targets Vault ${vaultVersion}.x documentation archive`}>
+                      v{vaultVersion}.x
+                    </span>
+                  )}
+                  {article.source !== 'kb' && (
+                    <span className="muted article-section">{article.section}</span>
+                  )}
+                </li>
+              )
+            })}
           </ol>
         </div>
       )}
 
       <div className="references">
         {entry.references.map((r) => (
-          <a key={r.url} href={r.url} target="_blank" rel="noreferrer">{r.title}</a>
+          <a key={r.url} href={versionizeDocUrl(r.url, vaultVersion)} target="_blank" rel="noopener noreferrer">
+            {r.title}
+          </a>
         ))}
       </div>
     </article>

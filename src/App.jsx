@@ -129,13 +129,15 @@ function App() {
     setNav((prev) => ({ ...prev, view: 'playbook', playbookId: id }))
   }
 
-  const tryExampleInAnalyzer = (sampleText) => {
+  const tryExampleInAnalyzer = (sampleText, targetVersion = null) => {
     setUploadedFile(null)
     setBundleReport(null)
     setSelectedBundleLog(null)
     setFileError(null)
     setInput(sampleText)
-    run(sampleText)
+    const ver = targetVersion && VAULT_VERSIONS.includes(targetVersion) ? targetVersion : vaultVersion
+    if (ver !== vaultVersion) setVaultVersion(ver)
+    run(sampleText, true, ver)
     goAnalyze()
   }
 
@@ -416,6 +418,7 @@ function App() {
             onTryExample={tryExampleInAnalyzer}
             checkedById={checkedById}
             onToggleStep={toggleStep}
+            vaultVersion={vaultVersion}
           />
         </main>
       ) : (
@@ -595,6 +598,7 @@ function App() {
               input={analyzedInput}
               checkedSteps={checkedById.__nomatch__}
               onToggleStep={(i) => toggleStep('__nomatch__', i)}
+              vaultVersion={vaultVersion}
             />
           )}
           {results && results.length > 0 && (
@@ -611,6 +615,7 @@ function App() {
                   timelineStat={timeline?.byId?.[r.entry.id]}
                   showFirstBadge={results.length > 1}
                   spansMultipleDays={spansMultipleDays}
+                  vaultVersion={vaultVersion}
                 />
               ))}
             </>

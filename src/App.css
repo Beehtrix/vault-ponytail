@@ -599,6 +599,56 @@ body {
   font-family: var(--mono); background: #f4f4f6; padding: 2px 6px; border-radius: 4px;
 }
 
+.version-caveats {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid #d8dff0;
+  background: #f5f8ff;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #1f2a44;
+}
+.version-caveats-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #355294;
+  margin-bottom: 5px;
+}
+.version-caveats ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.version-caveat-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #dfe8fc;
+  color: #243b73;
+  margin-right: 4px;
+}
+.version-link-pill {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  margin-left: 6px;
+  border-radius: 4px;
+  background: #eef2ff;
+  color: #374a8c;
+  border: 1px solid #d3dcf7;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
 @media (max-width: 640px) {
   .header { flex-direction: column; align-items: flex-start; padding: 14px 16px; }
   .header-right { width: 100%; justify-content: space-between; }

@@ -3,6 +3,7 @@ import { GENERIC_TRIAGE, inferLogContext } from './matcher.js'
 import { SUBSYSTEM_GUIDANCE } from './subsystemGuidance.js'
 import { formatRedactionSummary, redactText } from './redact.js'
 import { formatDuration, formatShortTime } from './timeline.js'
+import { getVersionCaveats, versionizeDocUrl } from './versionGuidance.js'
 
 const LOCATION_LABEL = { internal: 'Internal (Vault)', external: 'External (infra/client)', both: 'Both (Vault & external)' }
 const MAX_EXPORT_LOG_LINES = 200
@@ -218,6 +219,13 @@ export function buildTicketMarkdown({
       lines.push(entry.summary)
       lines.push('')
 
+      const caveats = getVersionCaveats(entry, vaultVersion)
+      if (caveats.length > 0) {
+        lines.push(`**Version caveats (Vault ${vaultVersion}.x):**`)
+        caveats.forEach((c) => lines.push(`- **${c.tag}:** ${c.note}`))
+        lines.push('')
+      }
+
       if (stat && (stat.firstTimestamp || stat.firstLine)) {
         const meta = [
           stat.firstTimestamp ? `first seen ${formatShortTime(stat.firstTimestamp, spansMultipleDays)}` : null,
@@ -256,7 +264,7 @@ export function buildTicketMarkdown({
         lines.push('**Related KB & docs:**')
         articles.forEach(({ article }) => {
           const tag = article.source === 'kb' ? 'KB' : 'Docs'
-          lines.push(`- [${tag}] [${article.title}](${article.url})`)
+          lines.push(`- [${tag}] [${article.title}](${versionizeDocUrl(article.url, vaultVersion)})`)
         })
         lines.push('')
       }
@@ -283,7 +291,7 @@ export function buildTicketMarkdown({
       lines.push('**Related KB & docs (from log keywords):**')
       articles.forEach(({ article }) => {
         const tag = article.source === 'kb' ? 'KB' : 'Docs'
-        lines.push(`- [${tag}] [${article.title}](${article.url})`)
+        lines.push(`- [${tag}] [${article.title}](${versionizeDocUrl(article.url, vaultVersion)})`)
       })
       lines.push('')
     }

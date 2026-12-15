@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { VAULT_VERSIONS } from '../matcher.js'
+import { VAULT_VERSIONS, cmpVersion } from '../matcher.js'
+import { isVersionedDocUrl, versionizeDocUrl } from '../versionGuidance.js'
 import {
   ARTICLE_SECTIONS,
   EXPLORER_COUNTS,
@@ -52,6 +53,7 @@ function Explorer({
   onTryExample,
   checkedById = {},
   onToggleStep,
+  vaultVersion = null,
 }) {
   const [query, setQuery] = useState(initialQuery)
   const [subsystem, setSubsystem] = useState(initialFilters.subsystem || 'all')
@@ -199,6 +201,15 @@ function Explorer({
     }
 
     const sampleText = selectedEntry.examples?.[0] || ''
+    const baseVersion = versionFilter !== 'all' ? versionFilter : vaultVersion
+    let detailVersion = baseVersion
+    if (selectedEntry.versions && baseVersion) {
+      if (selectedEntry.versions.since && cmpVersion(baseVersion, selectedEntry.versions.since) < 0) {
+        detailVersion = selectedEntry.versions.since
+      } else if (selectedEntry.versions.until && cmpVersion(baseVersion, selectedEntry.versions.until) > 0) {
+        detailVersion = selectedEntry.versions.until
+      }
+    }
     return (
       <section className="explorer-wrap" aria-label={`Playbook: ${selectedEntry.title}`}>
         <div className="explorer-detail-bar">
@@ -211,7 +222,7 @@ function Explorer({
               <button
                 type="button"
                 className="analyze-btn explorer-try-btn"
-                onClick={() => onTryExample(sampleText)}
+                onClick={() => onTryExample(sampleText, detailVersion)}
               >
                 Try example in Analyzer
               </button>
@@ -228,6 +239,7 @@ function Explorer({
           rank={null}
           defaultOpen={true}
           referenceMode={true}
+          vaultVersion={detailVersion}
           checkedSteps={checkedById[selectedEntry.id]}
           onToggleStep={(stepIdx) => onToggleStep?.(selectedEntry.id, stepIdx)}
         />
@@ -540,24 +552,34 @@ function Explorer({
 
       {tab === 'articles' && visibleArticles.length > 0 && (
         <div className="explorer-list">
-          {visibleArticles.map((article) => (
-            <a
-              key={article.url}
-              className="explorer-article-row"
-              href={article.url}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span className={`article-tag article-tag-${article.source}`}>
-                {article.source === 'kb' ? 'KB' : 'Docs'}
-              </span>
-              <span className="explorer-article-title">{article.title}</span>
-              {article.section && (
-                <span className="explorer-article-section">{article.section}</span>
-              )}
-              <span className="explorer-ext-arrow" aria-hidden="true">↗</span>
-            </a>
-          ))}
+          {visibleArticles.map((article) => {
+            const targetVer = versionFilter !== 'all' ? versionFilter : vaultVersion
+            const href = versionizeDocUrl(article.url, targetVer)
+            const pinned = isVersionedDocUrl(article.url, targetVer)
+            return (
+              <a
+                key={article.url}
+                className="explorer-article-row"
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span className={`article-tag article-tag-${article.source}`}>
+                  {article.source === 'kb' ? 'KB' : 'Docs'}
+                </span>
+                <span className="explorer-article-title">{article.title}</span>
+                {pinned && (
+                  <span className="version-link-pill" title={`Targets Vault ${targetVer}.x documentation archive`}>
+                    v{targetVer}.x
+                  </span>
+                )}
+                {article.section && (
+                  <span className="explorer-article-section">{article.section}</span>
+                )}
+                <span className="explorer-ext-arrow" aria-hidden="true">↗</span>
+              </a>
+            )
+          })}
         </div>
       )}
 
