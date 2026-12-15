@@ -223,6 +223,31 @@ describe('redactText: Vault key material and secret fields', () => {
   })
 })
 
+describe('redactText: truncated JSON arrays', () => {
+  it('redacts a key share cut off mid-string and leaves the text after the array alone', () => {
+    const sample = [
+      '{"unseal_keys_b64": ["3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "Zm9vYmFyYmF6cXV4Zm9v',
+      '2024-05-01T10:00:00Z [INFO]  core: seal configuration type="awskms" path="sys/unseal" [x]',
+    ].join('\n')
+    const res = redactText(sample)
+    expect(res.text).not.toContain('3q2+7wAAAA')
+    expect(res.text).not.toContain('Zm9vYmFyYmF6')
+    expect(res.text).toContain('type="awskms" path="sys/unseal" [x]')
+    expect(res.counts.unseal_key).toBe(2)
+  })
+
+  it('redacts a token cut off mid-string in a header array and leaves later lines alone', () => {
+    const sample = [
+      '{"headers":{"x-consul-token":["0b9d1c2e-5678-4abc-9def',
+      '2024-05-01T10:00:00Z [INFO]  core: request path="secret/data/app" [x]',
+    ].join('\n')
+    const res = redactText(sample)
+    expect(res.text).not.toContain('0b9d1c2e')
+    expect(res.text).toContain('path="secret/data/app" [x]')
+    expect(res.counts.auth_header).toBe(1)
+  })
+})
+
 describe('buildTicketMarkdown', () => {
   it('exports ranked matches with checked checklist items, KB links, and redacted input', () => {
     const raw = '2024-05-01T10:00:00Z [WARN] storage.raft: heartbeat timeout reached, starting election: last-leader-addr=10.0.0.2:8201 token=hvs.CAESIJ1234567890abcdef'

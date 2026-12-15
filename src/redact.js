@@ -23,10 +23,11 @@ const UNSEAL_KEY = '[REDACTED_UNSEAL_KEY]'
 
 // Matches consecutive comma-separated JSON strings inside `[...`, stopping before any non-array token
 // (e.g. a subsequent JSON log line after a truncated array) while allowing `]` inside quoted strings
-// such as earlier `[REDACTED_*]` placeholders.
-const JSON_STRING_ARRAY_BODY = String.raw`[ \t\r\n]*(?:(?:"(?:\\.|[^"\\\r\n])*"[ \t\r\n]*,[ \t\r\n]*)*(?:"(?:\\.|[^"\\\r\n])*(?:"|$)[ \t\r\n]*,?[ \t\r\n]*)?)`
+// such as earlier `[REDACTED_*]` placeholders. A string cut off by a truncated paste ends at the line
+// break (or the end of the input), so a partial key share or token is still redacted.
+const JSON_STRING_ARRAY_BODY = String.raw`[ \t\r\n]*(?:(?:"(?:\\.|[^"\\\r\n])*"[ \t\r\n]*,[ \t\r\n]*)*(?:"(?:\\.|[^"\\\r\n])*(?:"|(?=[\r\n])|$)[ \t\r\n]*,?[ \t\r\n]*)?)`
 
-const JSON_STRING_TOKEN_RE = /"(?:\\.|[^"\\\r\n])*("|$)/g
+const JSON_STRING_TOKEN_RE = /"(?:\\.|[^"\\\r\n])*("|(?=[\r\n])|$)/g
 
 function redactJsonStringArray(open, body, close, placeholder) {
   const next = body.replace(JSON_STRING_TOKEN_RE, (match, end) =>
