@@ -42,6 +42,40 @@ export function stripAnsi(text) {
   return text.replace(ANSI_RE, '')
 }
 
+function formatHclogValue(value) {
+  const str = typeof value === 'string' ? value : JSON.stringify(value)
+  return /[\s"=]/.test(str) || str === '' ? JSON.stringify(str) : str
+}
+
+// Vault's `log_format = "json"` writes hclog JSON lines:
+//   {"@level":"error","@message":"failed to unseal","@module":"core","@timestamp":"…","error":"…"}
+// Rewrite them into the text form hclog would print ("core: failed to unseal: error=\"…\"") so the
+// catalog, the indexed log templates and logger-affinity scoring treat both formats the same.
+// Returns null when the line is not a Vault JSON log object.
+export function jsonLogToText(line) {
+  if (line[0] !== '{' || line[line.length - 1] !== '}') return null
+  let obj
+  try {
+    obj = JSON.parse(line)
+  } catch {
+    return null
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null
+  if (typeof obj['@message'] !== 'string') return null
+
+  const module = typeof obj['@module'] === 'string' ? obj['@module'].trim() : ''
+  const message = obj['@message'].trim()
+  const entries = Object.entries(obj)
+    .filter(([key, value]) => !key.startsWith('@') && value !== null && value !== undefined)
+  const nonError = entries.filter(([key]) => key !== 'error' && key !== 'err')
+  const errorFields = entries.filter(([key]) => key === 'error' || key === 'err')
+  const fields = [...nonError, ...errorFields].map(([key, value]) => `${key}=${formatHclogValue(value)}`)
+
+  let out = module ? `${module}: ${message}` : message
+  if (fields.length > 0) out += `: ${fields.join(' ')}`
+  return out
+}
+
 export function normalizeLine(line) {
   let out = stripAnsi(line).trim()
   let changed = true
@@ -55,6 +89,8 @@ export function normalizeLine(line) {
       }
     }
   }
+  const fromJson = jsonLogToText(out)
+  if (fromJson !== null) return fromJson.replace(/\s+/g, ' ').trim()
   return out.replace(KV_TIMESTAMP_RE, '').replace(/\s+/g, ' ').trim()
 }
 

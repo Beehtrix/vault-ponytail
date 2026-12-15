@@ -96,6 +96,158 @@ describe('redactText', () => {
   })
 })
 
+describe('redactText: Vault key material and secret fields', () => {
+  it('scrubs unseal and recovery keys from vault operator init output', () => {
+    const sample = [
+      'Unseal Key 1: 3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      'Unseal Key 2: Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6',
+      'Recovery Key 1: cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFy',
+      'Initial Root Token: hvs.CAESIJ1abcdefghijklmnopqrstuvwxyz',
+      '',
+      'Vault initialized with 5 key shares and a key threshold of 3.',
+    ].join('\n')
+    const res = redactText(sample)
+    expect(res.text).not.toContain('3q2+7wAAAA')
+    expect(res.text).not.toContain('Zm9vYmFyYmF6')
+    expect(res.text).not.toContain('cXV4Zm9vYmFy')
+    expect(res.text).toContain('Unseal Key 1: [REDACTED_UNSEAL_KEY]')
+    expect(res.text).toContain('Recovery Key 1: [REDACTED_UNSEAL_KEY]')
+    expect(res.text).toContain('Vault initialized with 5 key shares and a key threshold of 3.')
+    expect(res.counts.unseal_key).toBe(3)
+    expect(formatRedactionSummary(res.counts)).toContain('3 unseal keys')
+  })
+
+  it('scrubs unseal and recovery key arrays in JSON init output', () => {
+    const sample = JSON.stringify({
+      unseal_keys_b64: ['3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6'],
+      unseal_keys_hex: ['deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef'],
+      recovery_keys_b64: ['cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFy'],
+      unseal_threshold: 3,
+    }, null, 2)
+    const res = redactText(sample)
+    expect(res.text).not.toContain('3q2+7wAAAA')
+    expect(res.text).not.toContain('deadbeef')
+    expect(res.text).not.toContain('cXV4Zm9vYmFy')
+    expect(res.text).toContain('"unseal_threshold": 3')
+    expect(() => JSON.parse(res.text)).not.toThrow()
+    expect(res.counts.unseal_key).toBe(4)
+  })
+
+  it('scrubs truncated JSON init key arrays when export cuts off before closing bracket', () => {
+    const truncated = [
+      '{',
+      '  "unseal_keys_b64": [',
+      '    "3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",',
+      '    "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6',
+    ].join('\n')
+    const res = redactText(truncated)
+    expect(res.text).not.toContain('3q2+7wAAAA')
+    expect(res.text).not.toContain('Zm9vYmFyYmF6')
+    expect(res.counts.unseal_key).toBe(2)
+  })
+
+  it('scrubs a key passed to vault operator unseal on the command line (bare, quoted, and with flag values)', () => {
+    expect(
+      redactText('$ vault operator unseal 3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').text,
+    ).toBe('$ vault operator unseal [REDACTED_UNSEAL_KEY]')
+    expect(
+      redactText('$ vault operator unseal "3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"').text,
+    ).toBe('$ vault operator unseal "[REDACTED_UNSEAL_KEY]"')
+    expect(
+      redactText("$ vault operator unseal -address https://vault.example.com:8200 -tls-skip-verify '3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'").text,
+    ).toBe("$ vault operator unseal -address https://vault.example.com:8200 -tls-skip-verify '[REDACTED_UNSEAL_KEY]'")
+    expect(
+      redactText('$ vault operator unseal -reset').text,
+    ).toBe('$ vault operator unseal -reset')
+  })
+
+  it('scrubs truncated JSON init key arrays without erasing subsequent log lines', () => {
+    const truncated = [
+      '{',
+      '  "unseal_keys_b64": [',
+      '    "3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",',
+      '{"@level":"error","@message":"failed to unseal","error":"seal is sealed"}',
+    ].join('\n')
+    const res = redactText(truncated)
+    expect(res.text).not.toContain('3q2+7wAAAA')
+    expect(res.text).toContain('"@message":"failed to unseal"')
+    expect(res.text).toContain('"error":"seal is sealed"')
+    expect(res.counts.unseal_key).toBe(1)
+  })
+
+  it('scrubs JSON and Go-style bracketed header arrays even after earlier token redaction', () => {
+    const sample = [
+      JSON.stringify({
+        'X-Vault-Token': ['hvs.CAESIJ1234567890abcdef', '0b9d1c2e-5678-4abc-9def-0123456789ab'],
+        'X-Consul-Token': ['0b9d1c2e-5678-4abc-9def-0123456789ab'],
+        'X-Nomad-Token': ['9a8b7c6d-1234-4abc-9def-0123456789ab'],
+      }),
+      'map[X-Consul-Token:[0b9d1c2e-5678-4abc-9def-0123456789ab] X-Nomad-Token:[9a8b7c6d-1234-4abc-9def-0123456789ab]]',
+    ].join('\n')
+    const res = redactText(sample)
+    expect(res.text).not.toContain('0b9d1c2e')
+    expect(res.text).not.toContain('9a8b7c6d')
+    const parsed = JSON.parse(res.text.split('\n')[0])
+    expect(parsed['X-Vault-Token']).toEqual(['[REDACTED_VAULT_TOKEN]', '[REDACTED_VAULT_TOKEN]'])
+    expect(parsed['X-Consul-Token']).toEqual(['[REDACTED_VAULT_TOKEN]'])
+    expect(parsed['X-Nomad-Token']).toEqual(['[REDACTED_VAULT_TOKEN]'])
+    expect(res.text.split('\n')[1]).toContain('X-Consul-Token:[[REDACTED_VAULT_TOKEN]]')
+    expect(res.text.split('\n')[1]).toContain('X-Nomad-Token:[[REDACTED_VAULT_TOKEN]]')
+  })
+
+  it('scrubs AWS secret keys and unseal/recovery key fields', () => {
+    const sample = [
+      'secret_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      '"secret_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"',
+      'aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      'unseal_key=abcd1234abcd1234',
+    ].join('\n')
+    const res = redactText(sample)
+    expect(res.text).not.toContain('wJalrXUtnFEMI')
+    expect(res.text).not.toContain('abcd1234abcd1234')
+    expect(res.text).toContain('"secret_key": "[REDACTED_SECRET]"')
+  })
+
+  it('scrubs token assignments and Consul token headers without mangling prose', () => {
+    const sample = [
+      'token = "8f2c1d6e-1234-4abc-9def-0123456789ab"',
+      '{"token":"8f2c1d6e-1234-4abc-9def-0123456789ab","token_type":"service"}',
+      'X-Consul-Token: 0b9d1c2e-5678-4abc-9def-0123456789ab',
+      '[ERROR] core: failed to lookup token: invalid accessor',
+    ].join('\n')
+    const res = redactText(sample)
+    expect(res.text).not.toContain('8f2c1d6e')
+    expect(res.text).not.toContain('0b9d1c2e')
+    expect(res.text).toContain('"token_type":"service"')
+    expect(res.text).toContain('[ERROR] core: failed to lookup token: invalid accessor')
+  })
+})
+
+describe('redactText: truncated JSON arrays', () => {
+  it('redacts a key share cut off mid-string and leaves the text after the array alone', () => {
+    const sample = [
+      '{"unseal_keys_b64": ["3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "Zm9vYmFyYmF6cXV4Zm9v',
+      '2024-05-01T10:00:00Z [INFO]  core: seal configuration type="awskms" path="sys/unseal" [x]',
+    ].join('\n')
+    const res = redactText(sample)
+    expect(res.text).not.toContain('3q2+7wAAAA')
+    expect(res.text).not.toContain('Zm9vYmFyYmF6')
+    expect(res.text).toContain('type="awskms" path="sys/unseal" [x]')
+    expect(res.counts.unseal_key).toBe(2)
+  })
+
+  it('redacts a token cut off mid-string in a header array and leaves later lines alone', () => {
+    const sample = [
+      '{"headers":{"x-consul-token":["0b9d1c2e-5678-4abc-9def',
+      '2024-05-01T10:00:00Z [INFO]  core: request path="secret/data/app" [x]',
+    ].join('\n')
+    const res = redactText(sample)
+    expect(res.text).not.toContain('0b9d1c2e')
+    expect(res.text).toContain('path="secret/data/app" [x]')
+    expect(res.counts.auth_header).toBe(1)
+  })
+})
+
 describe('buildTicketMarkdown', () => {
   it('exports ranked matches with checked checklist items, KB links, and redacted input', () => {
     const raw = '2024-05-01T10:00:00Z [WARN] storage.raft: heartbeat timeout reached, starting election: last-leader-addr=10.0.0.2:8201 token=hvs.CAESIJ1234567890abcdef'
