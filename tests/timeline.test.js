@@ -286,3 +286,37 @@ describe('analyzeTimeline: JSON-format server logs', () => {
     expect(top.firstLine).toBe(2)
   })
 })
+
+describe('syslog year handling', () => {
+  it('keeps a log crossing New Year in order', () => {
+    const log = [
+      'Dec 31 23:59:58 vault-0 vault[812]: [ERROR] core: a',
+      'Jan  1 00:00:02 vault-0 vault[812]: [ERROR] core: b',
+    ].join('\n')
+    const tl = analyzeTimeline(log, [], { now: new Date('2026-01-02T00:00:00Z') })
+    expect(tl.durationMs).toBe(4000)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2025, 11, 31, 23, 59, 58))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2026, 0, 1, 0, 0, 2))
+  })
+
+  it('dates a December syslog log in the previous year when now is January', () => {
+    const ts = extractTimestamp('Dec 20 10:00:00 vault-0 vault[812]: [ERROR] core: boom', null, {
+      now: new Date('2026-01-15T00:00:00Z'),
+    })
+    expect(ts?.ms).toBe(Date.UTC(2025, 11, 20, 10, 0, 0))
+    const log = 'Dec 20 10:00:00 vault-0 vault[812]: [ERROR] core: boom'
+    const tl = analyzeTimeline(log, [], { now: new Date('2026-01-15T00:00:00Z') })
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2025, 11, 20, 10, 0, 0))
+  })
+
+  it('anchors syslog lines to the year of a full timestamp in the same input', () => {
+    const log = [
+      '2025-12-31T23:59:58.000Z [INFO]  core: starting Vault server',
+      'Dec 31 23:59:58 vault-0 vault[812]: [ERROR] core: boom',
+    ].join('\n')
+    const tl = analyzeTimeline(log, [])
+    expect(tl.timestampedLines).toBe(2)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2025, 11, 31, 23, 59, 58))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2025, 11, 31, 23, 59, 58))
+  })
+})

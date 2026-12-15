@@ -25,11 +25,34 @@ const INFO_RE =
   /(?:\[(?:INFO|DEBUG|TRACE)\]|(?:^|\s)(?:INFO|DEBUG|TRACE):|["']?@?(?:level|lvl)["']?\s*[:=]\s*["']?(?:info|debug|trace)\b)/i
 const BARE_INFO_PREFIX_RE = /^(?:INFO|DEBUG|TRACE)\s+/
 
+function parseSyslogTimestamp(clean) {
+  const sys = SYSLOG_TS_RE.exec(clean)
+  if (!sys || !Object.prototype.hasOwnProperty.call(MONTHS, sys[1])) return null
+  return {
+    month: MONTHS[sys[1]],
+    day: Number(sys[2]),
+    hour: Number(sys[3]),
+    minute: Number(sys[4]),
+    second: Number(sys[5]),
+    raw: `${sys[1]} ${sys[2]} ${sys[3]}:${sys[4]}:${sys[5]}`,
+  }
+}
+
+function syslogMs(parts, year) {
+  return Date.UTC(year, parts.month, parts.day, parts.hour, parts.minute, parts.second)
+}
+
+function defaultSyslogYear(parts, now) {
+  const year = now.getUTCFullYear()
+  const ms = syslogMs(parts, year)
+  return !Number.isNaN(ms) && ms > now.getTime() ? year - 1 : year
+}
+
 /**
  * Extract a timestamp from a raw Vault / journald / syslog / JSON log line.
  * Returns { ms, raw } or null.
  */
-export function extractTimestamp(rawLine, refYear = new Date().getUTCFullYear()) {
+export function extractTimestamp(rawLine, refYear = null, { now = new Date() } = {}) {
   const clean = stripAnsi(String(rawLine ?? '')).trim()
   if (!clean) return null
 
@@ -54,18 +77,12 @@ export function extractTimestamp(rawLine, refYear = new Date().getUTCFullYear())
     if (!Number.isNaN(ms)) return { ms, raw }
   }
 
-  const sys = SYSLOG_TS_RE.exec(clean)
-  if (sys && Object.prototype.hasOwnProperty.call(MONTHS, sys[1])) {
-    const ms = Date.UTC(
-      refYear,
-      MONTHS[sys[1]],
-      Number(sys[2]),
-      Number(sys[3]),
-      Number(sys[4]),
-      Number(sys[5]),
-    )
+  const sys = parseSyslogTimestamp(clean)
+  if (sys) {
+    const year = refYear ?? defaultSyslogYear(sys, now)
+    const ms = syslogMs(sys, year)
     if (!Number.isNaN(ms)) {
-      return { ms, raw: `${sys[1]} ${sys[2]} ${sys[3]}:${sys[4]}:${sys[5]}` }
+      return { ms, raw: sys.raw }
     }
   }
 
@@ -118,8 +135,21 @@ export function formatShortTime(ts, includeDate = false) {
  * Analyze line-level timestamps, severity counts, per-result frequency/first-seen,
  * earliest root-cause candidate ("first in cascade"), and activity histogram buckets.
  */
-export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumbers = null } = {}) {
+export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumbers = null, now = new Date() } = {}) {
   const rawLines = String(text ?? '').split(/\r?\n/)
+  // A full timestamp anywhere in the input gives syslog-only lines their year.
+  let anchorYear = null
+  for (const raw of rawLines) {
+    const clean = stripAnsi(String(raw ?? '')).trim()
+    if (!clean || (!ISO_TS_RE.test(clean) && !GO_TS_RE.test(clean))) continue
+    const full = extractTimestamp(raw, null, { now })
+    if (!full) continue
+    const year = new Date(full.ms).getUTCFullYear()
+    if (!Number.isNaN(year)) {
+      anchorYear = year
+      break
+    }
+  }
   const compiledResults = results.map((r, rankIdx) => ({
     id: r.entry.id,
     title: r.entry.title,
@@ -157,6 +187,7 @@ export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumb
   let timestampedLines = 0
   let minTs = null
   let maxTs = null
+  let syslogState = null
 
   const parsedEvents = []
 
@@ -170,7 +201,24 @@ export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumb
     else if (severity === 'warn') warnLines++
     else if (severity === 'info') infoLines++
 
-    const ts = extractTimestamp(raw)
+    const cleanRaw = stripAnsi(String(raw ?? '')).trim()
+    const syslogParts = parseSyslogTimestamp(cleanRaw)
+    let ts
+    if (syslogParts) {
+      if (syslogState === null) {
+        const year = anchorYear ?? defaultSyslogYear(syslogParts, now)
+        syslogState = { year, month: syslogParts.month }
+      } else {
+        let year = syslogState.year
+        // Logs are in time order: a month that goes backwards marks New Year.
+        if (syslogParts.month < syslogState.month) year += 1
+        syslogState = { year, month: syslogParts.month }
+      }
+      const ms = syslogMs(syslogParts, syslogState.year)
+      ts = Number.isNaN(ms) ? null : { ms, raw: syslogParts.raw }
+    } else {
+      ts = extractTimestamp(raw, null, { now })
+    }
     if (ts) {
       timestampedLines++
       if (!minTs || ts.ms < minTs.ms) minTs = ts
