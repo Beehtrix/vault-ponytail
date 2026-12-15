@@ -21,6 +21,24 @@ const SECRET_KEYS = [
 
 const UNSEAL_KEY = '[REDACTED_UNSEAL_KEY]'
 
+// Matches consecutive comma-separated JSON strings inside `[...`, stopping before any non-array token
+// (e.g. a subsequent JSON log line after a truncated array) while allowing `]` inside quoted strings
+// such as earlier `[REDACTED_*]` placeholders.
+const JSON_STRING_ARRAY_BODY = String.raw`[ \t\r\n]*(?:(?:"(?:\\.|[^"\\\r\n])*"[ \t\r\n]*,[ \t\r\n]*)*(?:"(?:\\.|[^"\\\r\n])*(?:"|$)[ \t\r\n]*,?[ \t\r\n]*)?)`
+
+const JSON_STRING_TOKEN_RE = /"(?:\\.|[^"\\\r\n])*("|$)/g
+
+function redactJsonStringArray(open, body, close, placeholder) {
+  const next = body.replace(JSON_STRING_TOKEN_RE, (match, end) =>
+    match.startsWith('"[REDACTED_') ? match : `"${placeholder}${end}`,
+  )
+  return `${open}${next}${close}`
+}
+
+function countUnredactedJsonStrings(body) {
+  return (body.match(JSON_STRING_TOKEN_RE) || []).filter((s) => !s.startsWith('"[REDACTED_')).length
+}
+
 const RULES = [
   {
     // `vault operator init` text output: "Unseal Key 1: <b64>" / "Recovery Key 1: <b64>"
@@ -30,13 +48,12 @@ const RULES = [
     replace: (_, prefix) => `${prefix}${UNSEAL_KEY}`,
   },
   {
-    // `vault operator init -format=json`: one count per key in the array (including truncated arrays at EOF)
+    // `vault operator init -format=json`: one count per key in the array (including truncated arrays)
     key: 'unseal_key',
     label: 'unseal key',
-    re: /("(?:unseal|recovery)_keys_(?:b64|hex)"\s*:\s*\[)([^\]]*)(\]|$)/gi,
-    replace: (_, open, body, close) =>
-      `${open}${body.replace(/"(?!\[REDACTED_)(?:\\.|[^"\\\r\n])*("|$)/g, (__, end) => `"${UNSEAL_KEY}${end}`)}${close}`,
-    count: (_, open, body) => (body.match(/"(?!\[REDACTED_)(?:\\.|[^"\\\r\n])*("|$)/g) || []).length,
+    re: new RegExp(String.raw`("(?:unseal|recovery)_keys_(?:b64|hex)"\s*:\s*\[)(${JSON_STRING_ARRAY_BODY})(\]?)`, 'gi'),
+    replace: (_, open, body, close) => redactJsonStringArray(open, body, close, UNSEAL_KEY),
+    count: (_, open, body) => countUnredactedJsonStrings(body),
   },
   {
     // A key share typed on the command line: `vault operator unseal [flags] <key>` (bare or quoted)
@@ -70,12 +87,20 @@ const RULES = [
     replace: () => '[REDACTED_VAULT_TOKEN]',
   },
   {
+    // JSON header arrays: `"X-Consul-Token": ["tok1", "tok2"]` (handles earlier [REDACTED_*] markers & truncation)
     key: 'auth_header',
     label: 'auth header',
-    re: /(["']?X-(?:Vault|Consul|Nomad)-Token["']?[ \t]*:[ \t]*\[)([^\]]*)(\]|$)/gi,
-    replace: (_, open, body, close) =>
-      `${open}${body.replace(/"(?!\[REDACTED_)(?:\\.|[^"\\\r\n])*("|$)/g, (__, end) => `"[REDACTED_VAULT_TOKEN]${end}`)}${close}`,
-    count: (_, open, body) => (body.match(/"(?!\[REDACTED_)(?:\\.|[^"\\\r\n])*("|$)/g) || []).length,
+    re: new RegExp(String.raw`(["']?X-(?:Vault|Consul|Nomad)-Token["']?[ \t]*:[ \t]*\[)(${JSON_STRING_ARRAY_BODY})(\]?)`, 'gi'),
+    replace: (_, open, body, close) => redactJsonStringArray(open, body, close, '[REDACTED_VAULT_TOKEN]'),
+    count: (_, open, body) => countUnredactedJsonStrings(body),
+  },
+  {
+    // Go-style unquoted bracketed header dumps: `X-Consul-Token:[tok1 tok2]`
+    key: 'auth_header',
+    label: 'auth header',
+    re: /(["']?X-(?:Vault|Consul|Nomad)-Token["']?[ \t]*:[ \t]*\[)([ \t]*(?!\[REDACTED_|["'\]]\s*$)[^\s"',}\]\r\n]+(?:[ \t]+[^\s"',}\]\r\n]+)*[ \t]*)(\]|$)/gi,
+    replace: (_, open, body, close) => `${open}${body.replace(/[^\s]+/g, '[REDACTED_VAULT_TOKEN]')}${close}`,
+    count: (_, open, body) => (body.match(/[^\s]+/g) || []).length,
   },
   {
     key: 'auth_header',

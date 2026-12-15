@@ -161,18 +161,38 @@ describe('redactText: Vault key material and secret fields', () => {
     ).toBe('$ vault operator unseal -reset')
   })
 
-  it('scrubs JSON header arrays for Vault, Consul, and Nomad tokens', () => {
-    const sample = JSON.stringify({
-      'X-Vault-Token': ['hvs.CAESIJ1234567890abcdef'],
-      'X-Consul-Token': ['0b9d1c2e-5678-4abc-9def-0123456789ab'],
-      'X-Nomad-Token': ['9a8b7c6d-1234-4abc-9def-0123456789ab'],
-    })
+  it('scrubs truncated JSON init key arrays without erasing subsequent log lines', () => {
+    const truncated = [
+      '{',
+      '  "unseal_keys_b64": [',
+      '    "3q2+7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",',
+      '{"@level":"error","@message":"failed to unseal","error":"seal is sealed"}',
+    ].join('\n')
+    const res = redactText(truncated)
+    expect(res.text).not.toContain('3q2+7wAAAA')
+    expect(res.text).toContain('"@message":"failed to unseal"')
+    expect(res.text).toContain('"error":"seal is sealed"')
+    expect(res.counts.unseal_key).toBe(1)
+  })
+
+  it('scrubs JSON and Go-style bracketed header arrays even after earlier token redaction', () => {
+    const sample = [
+      JSON.stringify({
+        'X-Vault-Token': ['hvs.CAESIJ1234567890abcdef', '0b9d1c2e-5678-4abc-9def-0123456789ab'],
+        'X-Consul-Token': ['0b9d1c2e-5678-4abc-9def-0123456789ab'],
+        'X-Nomad-Token': ['9a8b7c6d-1234-4abc-9def-0123456789ab'],
+      }),
+      'map[X-Consul-Token:[0b9d1c2e-5678-4abc-9def-0123456789ab] X-Nomad-Token:[9a8b7c6d-1234-4abc-9def-0123456789ab]]',
+    ].join('\n')
     const res = redactText(sample)
     expect(res.text).not.toContain('0b9d1c2e')
     expect(res.text).not.toContain('9a8b7c6d')
-    expect(() => JSON.parse(res.text)).not.toThrow()
-    expect(JSON.parse(res.text)['X-Consul-Token']).toEqual(['[REDACTED_VAULT_TOKEN]'])
-    expect(JSON.parse(res.text)['X-Nomad-Token']).toEqual(['[REDACTED_VAULT_TOKEN]'])
+    const parsed = JSON.parse(res.text.split('\n')[0])
+    expect(parsed['X-Vault-Token']).toEqual(['[REDACTED_VAULT_TOKEN]', '[REDACTED_VAULT_TOKEN]'])
+    expect(parsed['X-Consul-Token']).toEqual(['[REDACTED_VAULT_TOKEN]'])
+    expect(parsed['X-Nomad-Token']).toEqual(['[REDACTED_VAULT_TOKEN]'])
+    expect(res.text.split('\n')[1]).toContain('X-Consul-Token:[[REDACTED_VAULT_TOKEN]]')
+    expect(res.text.split('\n')[1]).toContain('X-Nomad-Token:[[REDACTED_VAULT_TOKEN]]')
   })
 
   it('scrubs AWS secret keys and unseal/recovery key fields', () => {
