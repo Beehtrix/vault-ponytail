@@ -30,19 +30,24 @@ const RULES = [
     replace: (_, prefix) => `${prefix}${UNSEAL_KEY}`,
   },
   {
-    // `vault operator init -format=json`: one count per key in the array
+    // `vault operator init -format=json`: one count per key in the array (including truncated arrays at EOF)
     key: 'unseal_key',
     label: 'unseal key',
-    re: /("(?:unseal|recovery)_keys_(?:b64|hex)"\s*:\s*\[)([^\]]*)(\])/gi,
-    replace: (_, open, body, close) => `${open}${body.replace(/"(?:\\.|[^"\\])*"/g, `"${UNSEAL_KEY}"`)}${close}`,
-    count: (_, open, body) => (body.match(/"(?:\\.|[^"\\])*"/g) || []).length,
+    re: /("(?:unseal|recovery)_keys_(?:b64|hex)"\s*:\s*\[)([^\]]*)(\]|$)/gi,
+    replace: (_, open, body, close) =>
+      `${open}${body.replace(/"(?!\[REDACTED_)(?:\\.|[^"\\\r\n])*("|$)/g, (__, end) => `"${UNSEAL_KEY}${end}`)}${close}`,
+    count: (_, open, body) => (body.match(/"(?!\[REDACTED_)(?:\\.|[^"\\\r\n])*("|$)/g) || []).length,
   },
   {
-    // A key share typed on the command line: `vault operator unseal <key>`
+    // A key share typed on the command line: `vault operator unseal [flags] <key>` (bare or quoted)
     key: 'unseal_key',
     label: 'unseal key',
-    re: /(\bvault\s+operator\s+unseal(?:\s+-\S+)*\s+)(?!\[REDACTED_)([A-Za-z0-9+/=]{16,})/g,
-    replace: (_, prefix) => `${prefix}${UNSEAL_KEY}`,
+    re: /(\bvault[ \t]+operator[ \t]+unseal(?:[ \t]+(?:-[A-Za-z0-9_-]+(?:=[^\s"']+|="[^"\r\n]*"|='[^'\r\n]*'|[ \t]+(?:[^\s"'-][^\s"']*|"[^"\r\n]*"|'[^'\r\n]*'))?))*[ \t]+)(?:("(?!\[REDACTED_)[A-Za-z0-9+/=]{16,}")|('(?!\[REDACTED_)[A-Za-z0-9+/=]{16,}')|(?!\[REDACTED_|["'])[A-Za-z0-9+/=]{16,})/g,
+    replace: (_, prefix, dq, sq) => {
+      if (dq) return `${prefix}"${UNSEAL_KEY}"`
+      if (sq) return `${prefix}'${UNSEAL_KEY}'`
+      return `${prefix}${UNSEAL_KEY}`
+    },
   },
   {
     key: 'private_key',
@@ -67,7 +72,15 @@ const RULES = [
   {
     key: 'auth_header',
     label: 'auth header',
-    re: /(["']?X-(?:Vault|Consul|Nomad)-Token["']?[ \t]*:[ \t]*)(?:("(?!\[REDACTED_)(?:\\.|[^"\\\r\n])+")|('(?!\[REDACTED_)(?:\\.|[^'\\\r\n])+')|(?!\[REDACTED_|["'])([^\s"',}\]]+))/gi,
+    re: /(["']?X-(?:Vault|Consul|Nomad)-Token["']?[ \t]*:[ \t]*\[)([^\]]*)(\]|$)/gi,
+    replace: (_, open, body, close) =>
+      `${open}${body.replace(/"(?!\[REDACTED_)(?:\\.|[^"\\\r\n])*("|$)/g, (__, end) => `"[REDACTED_VAULT_TOKEN]${end}`)}${close}`,
+    count: (_, open, body) => (body.match(/"(?!\[REDACTED_)(?:\\.|[^"\\\r\n])*("|$)/g) || []).length,
+  },
+  {
+    key: 'auth_header',
+    label: 'auth header',
+    re: /(["']?X-(?:Vault|Consul|Nomad)-Token["']?[ \t]*:[ \t]*)(?:("(?!\[REDACTED_)(?:\\.|[^"\\\r\n])+")|('(?!\[REDACTED_)(?:\\.|[^'\\\r\n])+')|(?!\[REDACTED_|["'\[\]])([^\s"',}\[\]]+))/gi,
     replace: (_, prefix, dq, sq) => {
       if (dq) return `${prefix}"[REDACTED_VAULT_TOKEN]"`
       if (sq) return `${prefix}'[REDACTED_VAULT_TOKEN]'`

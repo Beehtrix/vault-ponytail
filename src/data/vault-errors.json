@@ -201,7 +201,7 @@
       "location": "external",
       "patterns": [
         "seal wrapper may be unreachable",
-        "fetching stored unseal keys failed\\\"?\\s*$",
+        "fetching stored unseal keys failed(?:\"(?:\\s|$)|\\s*$)",
         "failed to (encrypt|decrypt) test value",
         "no healthy seals",
         "seal is unhealthy",

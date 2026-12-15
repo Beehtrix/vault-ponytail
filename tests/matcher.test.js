@@ -454,6 +454,34 @@ describe('JSON-format server logs (log_format = "json")', () => {
     expect(fromJson.confidence).toBe(fromText.confidence)
   })
 
+  it('ranks seal-wrapper-unreachable first regardless of JSON property order while keeping wrapped errors distinct', () => {
+    const retryFirst = jsonLine({
+      '@level': 'error',
+      '@message': 'failed to unseal',
+      '@module': 'core',
+      retry: '2s',
+      error: 'fetching stored unseal keys failed',
+    })
+    const retryLast = jsonLine({
+      '@level': 'error',
+      '@message': 'failed to unseal',
+      '@module': 'core',
+      error: 'fetching stored unseal keys failed',
+      retry: '2s',
+    })
+    expect(analyze(retryFirst)[0].entry.id).toBe('seal-wrapper-unreachable')
+    expect(analyze(retryLast)[0].entry.id).toBe('seal-wrapper-unreachable')
+
+    const wrappedCause = jsonLine({
+      '@level': 'error',
+      '@message': 'failed to unseal',
+      '@module': 'core',
+      error: 'fetching stored unseal keys failed: AccessDeniedException: not authorized to perform kms:Decrypt',
+      retry: '2s',
+    })
+    expect(analyze(wrappedCause)[0].entry.id).not.toBe('seal-wrapper-unreachable')
+  })
+
   it('matches Tier 2 indexed log messages in JSON form', () => {
     const msg = "Error enabling audit device: audit type missing. Valid types include 'file', 'socket' and 'syslog'."
     const json = jsonLine({ '@level': 'error', '@message': msg, '@module': 'audit', '@timestamp': '2024-05-01T10:00:00Z' })

@@ -65,9 +65,11 @@ export function jsonLogToText(line) {
 
   const module = typeof obj['@module'] === 'string' ? obj['@module'].trim() : ''
   const message = obj['@message'].trim()
-  const fields = Object.entries(obj)
+  const entries = Object.entries(obj)
     .filter(([key, value]) => !key.startsWith('@') && value !== null && value !== undefined)
-    .map(([key, value]) => `${key}=${formatHclogValue(value)}`)
+  const nonError = entries.filter(([key]) => key !== 'error' && key !== 'err')
+  const errorFields = entries.filter(([key]) => key === 'error' || key === 'err')
+  const fields = [...nonError, ...errorFields].map(([key, value]) => `${key}=${formatHclogValue(value)}`)
 
   let out = module ? `${module}: ${message}` : message
   if (fields.length > 0) out += `: ${fields.join(' ')}`
