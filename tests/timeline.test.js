@@ -395,6 +395,37 @@ describe('syslog year handling', () => {
     )
   })
 
+  it('keeps an earlier run from gaining future events when a bracket is corrected', () => {
+    const log = [
+      'Nov 17 00:00:00 vault-0 vault[812]: [ERROR] core: prefix',
+      'Mar  1 00:00:00 vault-0 vault[812]: [ERROR] core: before',
+      '2025-06-07T00:00:00Z [INFO] core: full1',
+      'Jan 25 00:00:00 vault-0 vault[812]: [ERROR] core: middle',
+      '2026-01-30T00:00:00Z [INFO] core: full2',
+    ].join('\n')
+    const now = new Date('2026-02-01T00:00:00Z')
+    const results = [
+      {
+        entry: {
+          id: 'middle',
+          title: 'middle',
+          subsystem: 'core',
+          location: 'x',
+          tier: 1,
+          kind: 'err',
+          patterns: ['core: middle'],
+        },
+        matchedLines: [],
+      },
+    ]
+    const tl = analyzeTimeline(log, results, { now })
+    expect(tl.timestampedLines).toBe(5)
+    expect(tl.byId.middle.firstTimestamp.ms).toBe(Date.UTC(2026, 0, 25))
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2024, 10, 17))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2026, 0, 30))
+    expect(tl.lastTimestamp.ms).toBeLessThan(now.getTime())
+  })
+
   it('keeps a same-day reversal in the same year instead of inventing a rollover', () => {
     const log = [
       'Oct  1 10:00:00 vault-0 vault[812]: [ERROR] core: first',

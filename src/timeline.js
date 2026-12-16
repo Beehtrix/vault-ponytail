@@ -123,29 +123,37 @@ function pickCandidate(candidates, filterFn, chooseFn, target) {
 
 const MAX_BRACKET_SKEW_MS = 24 * 60 * 60 * 1000
 
-function assignSyslogTimestamps(lineInfos, direction, now) {
+function assignRunSyslog(run, direction, now, prevFullMs, nextFullMs) {
   const ascending = direction === 'ascending'
-  const assigned = new Array(lineInfos.length).fill(null)
-  const nextFullByIndex = new Array(lineInfos.length).fill(null)
-  let nextFull = null
-  for (let i = lineInfos.length - 1; i >= 0; i--) {
-    nextFullByIndex[i] = nextFull
-    if (lineInfos[i]?.kind === 'full') nextFull = lineInfos[i].ts.ms
-  }
-  let prevMs = null
-  let prevFullMs = null
+  const assigned = []
+  let prevMs = prevFullMs
 
-  for (let i = 0; i < lineInfos.length; i++) {
-    const info = lineInfos[i]
-    if (!info) continue
-    if (info.kind === 'full') {
-      assigned[i] = info.ts
-      prevMs = info.ts.ms
-      prevFullMs = info.ts.ms
-      continue
+  // Full-timestamp boundaries are stronger evidence than proximity to one
+  // neighbour: do not move a candidate that fits its boundaries months out.
+  const fitsFullBounds = (ms) => {
+    if (prevFullMs !== null) {
+      if (ascending ? ms < prevFullMs : ms > prevFullMs) return false
     }
+    if (nextFullMs !== null) {
+      if (ascending ? ms > nextFullMs : ms < nextFullMs) return false
+    }
+    return true
+  }
+  const fitsFullBoundsWithSkew = (ms) => {
+    if (prevFullMs !== null) {
+      if (ascending ? ms < prevFullMs - MAX_BRACKET_SKEW_MS : ms > prevFullMs + MAX_BRACKET_SKEW_MS) {
+        return false
+      }
+    }
+    if (nextFullMs !== null) {
+      if (ascending ? ms > nextFullMs + MAX_BRACKET_SKEW_MS : ms < nextFullMs - MAX_BRACKET_SKEW_MS) {
+        return false
+      }
+    }
+    return true
+  }
 
-    const nextFullMs = nextFullByIndex[i]
+  for (const info of run) {
     const candidates = candidateSyslogYears(info.parts, prevMs, nextFullMs, now)
     const target = prevMs ?? nextFullMs ?? syslogMs(info.parts, defaultSyslogYear(info.parts, now))
     const lowerOk = (c) => prevMs === null || (ascending ? c.ms >= prevMs : c.ms <= prevMs)
@@ -181,40 +189,66 @@ function assignSyslogTimestamps(lineInfos, direction, now) {
           : defaultSyslogYear(info.parts, now)
     const sameYear = candidates.find((c) => c.year === anchorYear)
     const neighbour = prevMs ?? nextFullMs
-    const bracketLow = prevFullMs !== null && nextFullMs !== null ? Math.min(prevFullMs, nextFullMs) : null
-    const bracketHigh = prevFullMs !== null && nextFullMs !== null ? Math.max(prevFullMs, nextFullMs) : null
-    const fitsBracket = (ms) => bracketLow !== null && ms >= bracketLow && ms <= bracketHigh
-    const fitsBracketWithSkew = (ms) =>
-      bracketLow !== null &&
-      ms >= bracketLow - MAX_BRACKET_SKEW_MS &&
-      ms <= bracketHigh + MAX_BRACKET_SKEW_MS
     if (
       sameYear &&
       sameYear !== chosen &&
       neighbour !== null &&
       Math.abs(sameYear.ms - neighbour) < Math.abs(chosen.ms - neighbour) &&
-      // A bracketed full-timestamp window is stronger evidence than proximity
-      // to one edge: do not move a fitting candidate months outside it.
-      !(fitsBracket(chosen.ms) && !fitsBracketWithSkew(sameYear.ms))
+      !(fitsFullBounds(chosen.ms) && !fitsFullBoundsWithSkew(sameYear.ms))
     ) {
       chosen = sameYear
     }
 
-    assigned[i] = { ms: chosen.ms, raw: info.parts.raw }
+    assigned.push({ ms: chosen.ms, raw: info.parts.raw })
     prevMs = chosen.ms
   }
-  return assigned
+
+  let cost = 0
+  let prev = prevFullMs
+  for (const ts of assigned) {
+    if (prev !== null) cost += Math.abs(ts.ms - prev)
+    prev = ts.ms
+  }
+  if (nextFullMs !== null && prev !== null) cost += Math.abs(nextFullMs - prev)
+  return { assigned, cost }
 }
 
-function timestampGap(assigned) {
-  let prevMs = null
-  let total = 0
-  for (const ts of assigned) {
-    if (!ts) continue
-    if (prevMs !== null) total += Math.abs(ts.ms - prevMs)
-    prevMs = ts.ms
+function assignSyslogTimestamps(lineInfos, now) {
+  const assigned = new Array(lineInfos.length).fill(null)
+  const present = []
+  for (let i = 0; i < lineInfos.length; i++) {
+    if (lineInfos[i]) present.push(i)
   }
-  return total
+
+  let p = 0
+  while (p < present.length) {
+    const index = present[p]
+    const info = lineInfos[index]
+    if (info.kind === 'full') {
+      assigned[index] = info.ts
+      p++
+      continue
+    }
+
+    const start = p
+    while (p < present.length && lineInfos[present[p]].kind === 'syslog') p++
+    const runIndices = present.slice(start, p)
+    const prevIndex = start > 0 ? present[start - 1] : null
+    const nextIndex = p < present.length ? present[p] : null
+    const prevFullMs =
+      prevIndex !== null && lineInfos[prevIndex].kind === 'full' ? lineInfos[prevIndex].ts.ms : null
+    const nextFullMs =
+      nextIndex !== null && lineInfos[nextIndex].kind === 'full' ? lineInfos[nextIndex].ts.ms : null
+    const run = runIndices.map((i) => ({ index: i, parts: lineInfos[i].parts }))
+
+    // Choose the order independently for each run between full timestamps, so
+    // a correction inside one bracket cannot flip the order used by another.
+    const ascending = assignRunSyslog(run, 'ascending', now, prevFullMs, nextFullMs)
+    const descending = assignRunSyslog(run, 'descending', now, prevFullMs, nextFullMs)
+    const chosen = descending.cost < ascending.cost ? descending : ascending
+    for (let k = 0; k < runIndices.length; k++) assigned[runIndices[k]] = chosen.assigned[k]
+  }
+  return assigned
 }
 
 export function classifySeverity(rawLine) {
@@ -280,15 +314,9 @@ export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumb
       if (parts) lineInfos[i] = { kind: 'syslog', parts }
     }
   }
-  // Try both orders and keep the assignment with the smaller total gap between
-  // consecutive timestamps; this recognizes newest-first journal excerpts and
-  // keeps logs crossing New Year in chronological order.
-  const ascendingAssigned = assignSyslogTimestamps(lineInfos, 'ascending', now)
-  const descendingAssigned = assignSyslogTimestamps(lineInfos, 'descending', now)
-  const assignedTimestamps =
-    timestampGap(descendingAssigned) < timestampGap(ascendingAssigned)
-      ? descendingAssigned
-      : ascendingAssigned
+  // Each run of yearless timestamps is ordered independently between full
+  // timestamps, using the bordering full timestamps as evidence.
+  const assignedTimestamps = assignSyslogTimestamps(lineInfos, now)
   const compiledResults = results.map((r, rankIdx) => ({
     id: r.entry.id,
     title: r.entry.title,
