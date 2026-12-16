@@ -123,7 +123,7 @@ function pickCandidate(candidates, filterFn, chooseFn, target) {
 
 const MAX_BRACKET_SKEW_MS = 24 * 60 * 60 * 1000
 
-function assignRunSyslog(run, direction, now, prevFullMs, nextFullMs) {
+function assignRunSyslog(run, direction, now, prevFullMs, nextFullMs, allowSameYearWithinBounds = false) {
   const ascending = direction === 'ascending'
   const assigned = []
   let prevMs = prevFullMs
@@ -194,7 +194,8 @@ function assignRunSyslog(run, direction, now, prevFullMs, nextFullMs) {
       sameYear !== chosen &&
       neighbour !== null &&
       Math.abs(sameYear.ms - neighbour) < Math.abs(chosen.ms - neighbour) &&
-      !(fitsFullBounds(chosen.ms) && !fitsFullBoundsWithSkew(sameYear.ms))
+      (allowSameYearWithinBounds ||
+        !(fitsFullBounds(chosen.ms) && !fitsFullBoundsWithSkew(sameYear.ms)))
     ) {
       chosen = sameYear
     }
@@ -243,8 +244,24 @@ function assignSyslogTimestamps(lineInfos, now) {
 
     // Choose the order independently for each run between full timestamps, so
     // a correction inside one bracket cannot flip the order used by another.
-    const ascending = assignRunSyslog(run, 'ascending', now, prevFullMs, nextFullMs)
-    const descending = assignRunSyslog(run, 'descending', now, prevFullMs, nextFullMs)
+    // With one full anchor, also score a nearby same-year correction inside
+    // the boundary-preserving choice; keep the strict safeguard for two anchors.
+    const singleAnchor = (prevFullMs === null) !== (nextFullMs === null)
+    const bestFor = (direction) => {
+      const boundary = assignRunSyslog(run, direction, now, prevFullMs, nextFullMs)
+      if (!singleAnchor) return boundary
+      const corrected = assignRunSyslog(
+        run,
+        direction,
+        now,
+        prevFullMs,
+        nextFullMs,
+        true,
+      )
+      return corrected.cost < boundary.cost ? corrected : boundary
+    }
+    const ascending = bestFor('ascending')
+    const descending = bestFor('descending')
     const chosen = descending.cost < ascending.cost ? descending : ascending
     for (let k = 0; k < runIndices.length; k++) assigned[runIndices[k]] = chosen.assigned[k]
   }

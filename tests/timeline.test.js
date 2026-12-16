@@ -395,6 +395,21 @@ describe('syslog year handling', () => {
     )
   })
 
+  it('keeps a four-second New Year reversal before a single January anchor', () => {
+    const log = [
+      'Jan  1 00:00:02 vault-0 vault[812]: [ERROR] core: newer',
+      'Dec 31 23:59:58 vault-0 vault[812]: [ERROR] core: older',
+      '2026-01-05T00:00:00Z [INFO] core: anchor',
+    ].join('\n')
+    const tl = analyzeTimeline(log, [], { now: new Date('2026-01-06T00:00:00Z') })
+    expect(tl.timestampedLines).toBe(3)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2025, 11, 31, 23, 59, 58))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2026, 0, 5, 0, 0, 0))
+    expect(tl.durationMs).toBe(
+      Date.UTC(2026, 0, 5, 0, 0, 0) - Date.UTC(2025, 11, 31, 23, 59, 58),
+    )
+  })
+
   it('keeps an earlier run from gaining future events when a bracket is corrected', () => {
     const log = [
       'Nov 17 00:00:00 vault-0 vault[812]: [ERROR] core: prefix',
