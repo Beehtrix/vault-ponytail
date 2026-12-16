@@ -204,6 +204,22 @@ function assignRunSyslog(run, direction, now, prevFullMs, nextFullMs, allowSameY
     prevMs = chosen.ms
   }
 
+  let supportCrossing = true
+  if (allowSameYearWithinBounds) {
+    for (let i = 0; i < assigned.length; i++) {
+      if (fitsFullBounds(assigned[i].ms)) continue
+      const prev = i > 0 ? assigned[i - 1].ms : null
+      const next = i + 1 < assigned.length ? assigned[i + 1].ms : null
+      const local =
+        (prev !== null && Math.abs(assigned[i].ms - prev) <= MAX_BRACKET_SKEW_MS) ||
+        (next !== null && Math.abs(next - assigned[i].ms) <= MAX_BRACKET_SKEW_MS)
+      if (!local) {
+        supportCrossing = false
+        break
+      }
+    }
+  }
+
   let cost = 0
   let prev = prevFullMs
   for (const ts of assigned) {
@@ -211,7 +227,7 @@ function assignRunSyslog(run, direction, now, prevFullMs, nextFullMs, allowSameY
     prev = ts.ms
   }
   if (nextFullMs !== null && prev !== null) cost += Math.abs(nextFullMs - prev)
-  return { assigned, cost }
+  return { assigned, cost, supportCrossing }
 }
 
 function assignSyslogTimestamps(lineInfos, now) {
@@ -258,7 +274,7 @@ function assignSyslogTimestamps(lineInfos, now) {
         nextFullMs,
         true,
       )
-      return corrected.cost < boundary.cost ? corrected : boundary
+      return corrected.supportCrossing && corrected.cost < boundary.cost ? corrected : boundary
     }
     const ascending = bestFor('ascending')
     const descending = bestFor('descending')

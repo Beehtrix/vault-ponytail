@@ -410,6 +410,20 @@ describe('syslog year handling', () => {
     )
   })
 
+  it('keeps a sparse newest-first run before one anchor from gaining future events', () => {
+    const log = [
+      '2026-11-01T00:00:00Z [INFO] core: anchor',
+      'Oct  1 00:00:00 vault-0 vault[812]: [ERROR] core: oct',
+      'Mar  1 00:00:00 vault-0 vault[812]: [ERROR] core: mar',
+    ].join('\n')
+    const now = new Date('2026-12-16T00:00:00Z')
+    const tl = analyzeTimeline(log, [], { now })
+    expect(tl.timestampedLines).toBe(3)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2026, 2, 1))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2026, 10, 1))
+    expect(tl.lastTimestamp.ms).toBeLessThan(now.getTime())
+  })
+
   it('keeps an earlier run from gaining future events when a bracket is corrected', () => {
     const log = [
       'Nov 17 00:00:00 vault-0 vault[812]: [ERROR] core: prefix',
