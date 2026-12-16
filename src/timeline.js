@@ -274,7 +274,23 @@ function assignSyslogTimestamps(lineInfos, now) {
         nextFullMs,
         true,
       )
-      return corrected.supportCrossing && corrected.cost < boundary.cost ? corrected : boundary
+      if (corrected.cost >= boundary.cost) return boundary
+      if (corrected.supportCrossing) return corrected
+      // A single isolated entry can fail the neighbor check even when the
+      // corrected run fits the log's time range. Keep it when the boundary
+      // choice moves entries substantially past both now and the full anchor,
+      // while the correction stays within a small clock-skew allowance.
+      const anchorMs = prevFullMs ?? nextFullMs
+      const horizonMs = Math.max(now.getTime(), anchorMs)
+      const boundaryMaxMs = Math.max(...boundary.assigned.map((entry) => entry.ms))
+      const correctedMaxMs = Math.max(...corrected.assigned.map((entry) => entry.ms))
+      if (
+        boundaryMaxMs - horizonMs > MAX_BRACKET_SKEW_MS &&
+        correctedMaxMs - horizonMs <= MAX_BRACKET_SKEW_MS
+      ) {
+        return corrected
+      }
+      return boundary
     }
     const ascending = bestFor('ascending')
     const descending = bestFor('descending')
