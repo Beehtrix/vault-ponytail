@@ -440,6 +440,21 @@ describe('syslog year handling', () => {
     expect(tl.lastTimestamp.ms).toBeLessThan(now.getTime())
   })
 
+  it('handles a large single-anchor sparse rollover without argument overflow', () => {
+    const lines = [
+      '2025-12-30T00:00:00Z [INFO] core: anchor',
+      'Dec 28 00:00:00 vault-0 vault[812]: [ERROR] core: older',
+      ...Array.from({ length: 300000 }, () => 'Dec 31 23:59:58'),
+      'Jan  1 00:00:02 vault-0 vault[812]: [ERROR] core: after',
+    ]
+    const now = new Date('2026-01-05T00:00:00Z')
+    const tl = analyzeTimeline(lines.join('\n'), [], { now })
+    expect(tl.timestampedLines).toBe(lines.length)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2025, 11, 28))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2026, 0, 1, 0, 0, 2))
+    expect(tl.durationMs).toBe(Date.UTC(2026, 0, 1, 0, 0, 2) - Date.UTC(2025, 11, 28))
+  }, 20000)
+
   it('keeps an earlier run from gaining future events when a bracket is corrected', () => {
     const log = [
       'Nov 17 00:00:00 vault-0 vault[812]: [ERROR] core: prefix',

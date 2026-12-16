@@ -123,6 +123,14 @@ function pickCandidate(candidates, filterFn, chooseFn, target) {
 
 const MAX_BRACKET_SKEW_MS = 24 * 60 * 60 * 1000
 
+function maxAssignedMs(assigned) {
+  let max = -Infinity
+  for (const entry of assigned) {
+    if (entry.ms > max) max = entry.ms
+  }
+  return max
+}
+
 function assignRunSyslog(run, direction, now, prevFullMs, nextFullMs, allowSameYearWithinBounds = false) {
   const ascending = direction === 'ascending'
   const assigned = []
@@ -282,8 +290,8 @@ function assignSyslogTimestamps(lineInfos, now) {
       // while the correction stays within a small clock-skew allowance.
       const anchorMs = prevFullMs ?? nextFullMs
       const horizonMs = Math.max(now.getTime(), anchorMs)
-      const boundaryMaxMs = Math.max(...boundary.assigned.map((entry) => entry.ms))
-      const correctedMaxMs = Math.max(...corrected.assigned.map((entry) => entry.ms))
+      const boundaryMaxMs = maxAssignedMs(boundary.assigned)
+      const correctedMaxMs = maxAssignedMs(corrected.assigned)
       if (
         boundaryMaxMs - horizonMs > MAX_BRACKET_SKEW_MS &&
         correctedMaxMs - horizonMs <= MAX_BRACKET_SKEW_MS
