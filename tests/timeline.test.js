@@ -380,6 +380,21 @@ describe('syslog year handling', () => {
     expect(tl.lastTimestamp.ms).toBe(Date.UTC(2026, 0, 1, 0, 0, 2))
   })
 
+  it('keeps a sparse syslog entry inside its full timestamp brackets', () => {
+    const log = [
+      '2026-06-01T00:00:00Z [INFO] core: start',
+      'Jan  1 00:00:00 vault-0 vault[812]: [ERROR] core: middle',
+      '2027-01-01T00:00:02Z [INFO] core: end',
+    ].join('\n')
+    const tl = analyzeTimeline(log, [], { now: new Date('2027-01-02T00:00:00Z') })
+    expect(tl.timestampedLines).toBe(3)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2026, 5, 1, 0, 0, 0))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2027, 0, 1, 0, 0, 2))
+    expect(tl.durationMs).toBe(
+      Date.UTC(2027, 0, 1, 0, 0, 2) - Date.UTC(2026, 5, 1, 0, 0, 0),
+    )
+  })
+
   it('keeps a same-day reversal in the same year instead of inventing a rollover', () => {
     const log = [
       'Oct  1 10:00:00 vault-0 vault[812]: [ERROR] core: first',

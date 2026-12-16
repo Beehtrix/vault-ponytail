@@ -121,6 +121,8 @@ function pickCandidate(candidates, filterFn, chooseFn, target) {
   )
 }
 
+const MAX_BRACKET_SKEW_MS = 24 * 60 * 60 * 1000
+
 function assignSyslogTimestamps(lineInfos, direction, now) {
   const ascending = direction === 'ascending'
   const assigned = new Array(lineInfos.length).fill(null)
@@ -131,6 +133,7 @@ function assignSyslogTimestamps(lineInfos, direction, now) {
     if (lineInfos[i]?.kind === 'full') nextFull = lineInfos[i].ts.ms
   }
   let prevMs = null
+  let prevFullMs = null
 
   for (let i = 0; i < lineInfos.length; i++) {
     const info = lineInfos[i]
@@ -138,6 +141,7 @@ function assignSyslogTimestamps(lineInfos, direction, now) {
     if (info.kind === 'full') {
       assigned[i] = info.ts
       prevMs = info.ts.ms
+      prevFullMs = info.ts.ms
       continue
     }
 
@@ -177,11 +181,21 @@ function assignSyslogTimestamps(lineInfos, direction, now) {
           : defaultSyslogYear(info.parts, now)
     const sameYear = candidates.find((c) => c.year === anchorYear)
     const neighbour = prevMs ?? nextFullMs
+    const bracketLow = prevFullMs !== null && nextFullMs !== null ? Math.min(prevFullMs, nextFullMs) : null
+    const bracketHigh = prevFullMs !== null && nextFullMs !== null ? Math.max(prevFullMs, nextFullMs) : null
+    const fitsBracket = (ms) => bracketLow !== null && ms >= bracketLow && ms <= bracketHigh
+    const fitsBracketWithSkew = (ms) =>
+      bracketLow !== null &&
+      ms >= bracketLow - MAX_BRACKET_SKEW_MS &&
+      ms <= bracketHigh + MAX_BRACKET_SKEW_MS
     if (
       sameYear &&
       sameYear !== chosen &&
       neighbour !== null &&
-      Math.abs(sameYear.ms - neighbour) < Math.abs(chosen.ms - neighbour)
+      Math.abs(sameYear.ms - neighbour) < Math.abs(chosen.ms - neighbour) &&
+      // A bracketed full-timestamp window is stronger evidence than proximity
+      // to one edge: do not move a fitting candidate months outside it.
+      !(fitsBracket(chosen.ms) && !fitsBracketWithSkew(sameYear.ms))
     ) {
       chosen = sameYear
     }
