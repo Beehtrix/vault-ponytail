@@ -48,14 +48,8 @@ function defaultSyslogYear(parts, now) {
   return !Number.isNaN(ms) && ms > now.getTime() ? year - 1 : year
 }
 
-/**
- * Extract a timestamp from a raw Vault / journald / syslog / JSON log line.
- * Returns { ms, raw } or null.
- */
-export function extractTimestamp(rawLine, refYear = null, { now = new Date() } = {}) {
-  const clean = stripAnsi(String(rawLine ?? '')).trim()
-  if (!clean) return null
-
+/** Parse a full ISO or Go timestamp anywhere on the line; returns { ms, raw } or null. */
+function extractFullTimestamp(clean) {
   const iso = ISO_TS_RE.exec(clean)
   if (iso) {
     const raw = iso[1]
@@ -77,6 +71,22 @@ export function extractTimestamp(rawLine, refYear = null, { now = new Date() } =
     if (!Number.isNaN(ms)) return { ms, raw }
   }
 
+  return null
+}
+
+/**
+ * Extract a timestamp from a raw Vault / journald / syslog / JSON log line.
+ * A full timestamp anywhere on the line wins; syslog year inference is used only
+ * when the line has no full timestamp of its own.
+ * Returns { ms, raw } or null.
+ */
+export function extractTimestamp(rawLine, refYear = null, { now = new Date() } = {}) {
+  const clean = stripAnsi(String(rawLine ?? '')).trim()
+  if (!clean) return null
+
+  const full = extractFullTimestamp(clean)
+  if (full) return full
+
   const sys = parseSyslogTimestamp(clean)
   if (sys) {
     const year = refYear ?? defaultSyslogYear(sys, now)
@@ -87,6 +97,95 @@ export function extractTimestamp(rawLine, refYear = null, { now = new Date() } =
   }
 
   return null
+}
+
+function candidateSyslogYears(parts, lineInfos, prevMs, nextFullMs, now) {
+  const years = new Set()
+  const addAround = (year) => {
+    if (!Number.isFinite(year)) return
+    for (let offset = -1; offset <= 1; offset++) years.add(year + offset)
+  }
+  addAround(defaultSyslogYear(parts, now))
+  for (const info of lineInfos) {
+    if (info?.kind === 'full') addAround(new Date(info.ts.ms).getUTCFullYear())
+  }
+  if (prevMs !== null) addAround(new Date(prevMs).getUTCFullYear())
+  if (nextFullMs !== null) addAround(new Date(nextFullMs).getUTCFullYear())
+  return [...years]
+    .map((year) => ({ year, ms: syslogMs(parts, year) }))
+    .filter(({ ms }) => !Number.isNaN(ms))
+}
+
+function pickCandidate(candidates, filterFn, chooseFn, target) {
+  const matching = candidates.filter(filterFn)
+  if (matching.length > 0) return matching.reduce(chooseFn)
+  return candidates.reduce((best, current) =>
+    Math.abs(current.ms - target) < Math.abs(best.ms - target) ? current : best,
+  )
+}
+
+function assignSyslogTimestamps(lineInfos, direction, now) {
+  const ascending = direction === 'ascending'
+  const assigned = new Array(lineInfos.length).fill(null)
+  let prevMs = null
+
+  for (let i = 0; i < lineInfos.length; i++) {
+    const info = lineInfos[i]
+    if (!info) continue
+    if (info.kind === 'full') {
+      assigned[i] = info.ts
+      prevMs = info.ts.ms
+      continue
+    }
+
+    let nextFullMs = null
+    for (let j = i + 1; j < lineInfos.length; j++) {
+      if (lineInfos[j]?.kind === 'full') {
+        nextFullMs = lineInfos[j].ts.ms
+        break
+      }
+    }
+
+    const candidates = candidateSyslogYears(info.parts, lineInfos, prevMs, nextFullMs, now)
+    const target = prevMs ?? nextFullMs ?? syslogMs(info.parts, defaultSyslogYear(info.parts, now))
+    const lowerOk = (c) => prevMs === null || (ascending ? c.ms >= prevMs : c.ms <= prevMs)
+    const upperOk = (c) => nextFullMs === null || (ascending ? c.ms <= nextFullMs : c.ms >= nextFullMs)
+    let choose
+    if (prevMs === null && nextFullMs === null) {
+      choose = (a, b) => (Math.abs(b.ms - target) < Math.abs(a.ms - target) ? b : a)
+    } else if (ascending) {
+      choose = prevMs !== null ? (a, b) => (b.ms < a.ms ? b : a) : (a, b) => (b.ms > a.ms ? b : a)
+    } else {
+      choose = prevMs !== null ? (a, b) => (b.ms > a.ms ? b : a) : (a, b) => (b.ms < a.ms ? b : a)
+    }
+
+    let chosen = pickCandidate(candidates, (c) => lowerOk(c) && upperOk(c), choose, target)
+    // If no candidate meets both neighbours, keep the tighter single-neighbour constraint.
+    if (!lowerOk(chosen) || !upperOk(chosen)) {
+      const lowerOnly = candidates.filter(lowerOk)
+      const upperOnly = candidates.filter(upperOk)
+      if (prevMs !== null && lowerOnly.length > 0) {
+        chosen = pickCandidate(candidates, lowerOk, choose, target)
+      } else if (nextFullMs !== null && upperOnly.length > 0) {
+        chosen = pickCandidate(candidates, upperOk, choose, target)
+      }
+    }
+
+    assigned[i] = { ms: chosen.ms, raw: info.parts.raw }
+    prevMs = chosen.ms
+  }
+  return assigned
+}
+
+function timestampGap(assigned) {
+  let prevMs = null
+  let total = 0
+  for (const ts of assigned) {
+    if (!ts) continue
+    if (prevMs !== null) total += Math.abs(ts.ms - prevMs)
+    prevMs = ts.ms
+  }
+  return total
 }
 
 export function classifySeverity(rawLine) {
@@ -137,19 +236,30 @@ export function formatShortTime(ts, includeDate = false) {
  */
 export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumbers = null, now = new Date() } = {}) {
   const rawLines = String(text ?? '').split(/\r?\n/)
-  // A full timestamp anywhere in the input gives syslog-only lines their year.
-  let anchorYear = null
-  for (const raw of rawLines) {
+  // Full timestamps win even when syslog prefixes the line (wrapped Vault logs).
+  // Syslog-only lines get a year chosen from nearby full anchors and line order.
+  const lineInfos = new Array(rawLines.length).fill(null)
+  for (let i = 0; i < rawLines.length; i++) {
+    const raw = rawLines[i]
+    if (!raw.trim()) continue
     const clean = stripAnsi(String(raw ?? '')).trim()
-    if (!clean || (!ISO_TS_RE.test(clean) && !GO_TS_RE.test(clean))) continue
-    const full = extractTimestamp(raw, null, { now })
-    if (!full) continue
-    const year = new Date(full.ms).getUTCFullYear()
-    if (!Number.isNaN(year)) {
-      anchorYear = year
-      break
+    const full = extractFullTimestamp(clean)
+    if (full) {
+      lineInfos[i] = { kind: 'full', ts: full }
+    } else {
+      const parts = parseSyslogTimestamp(clean)
+      if (parts) lineInfos[i] = { kind: 'syslog', parts }
     }
   }
+  // Try both orders and keep the assignment with the smaller total gap between
+  // consecutive timestamps; this recognizes newest-first journal excerpts and
+  // keeps logs crossing New Year in chronological order.
+  const ascendingAssigned = assignSyslogTimestamps(lineInfos, 'ascending', now)
+  const descendingAssigned = assignSyslogTimestamps(lineInfos, 'descending', now)
+  const assignedTimestamps =
+    timestampGap(descendingAssigned) < timestampGap(ascendingAssigned)
+      ? descendingAssigned
+      : ascendingAssigned
   const compiledResults = results.map((r, rankIdx) => ({
     id: r.entry.id,
     title: r.entry.title,
@@ -187,7 +297,6 @@ export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumb
   let timestampedLines = 0
   let minTs = null
   let maxTs = null
-  let syslogState = null
 
   const parsedEvents = []
 
@@ -201,24 +310,7 @@ export function analyzeTimeline(text, results = [], { bucketCount = 16, lineNumb
     else if (severity === 'warn') warnLines++
     else if (severity === 'info') infoLines++
 
-    const cleanRaw = stripAnsi(String(raw ?? '')).trim()
-    const syslogParts = parseSyslogTimestamp(cleanRaw)
-    let ts
-    if (syslogParts) {
-      if (syslogState === null) {
-        const year = anchorYear ?? defaultSyslogYear(syslogParts, now)
-        syslogState = { year, month: syslogParts.month }
-      } else {
-        let year = syslogState.year
-        // Logs are in time order: a month that goes backwards marks New Year.
-        if (syslogParts.month < syslogState.month) year += 1
-        syslogState = { year, month: syslogParts.month }
-      }
-      const ms = syslogMs(syslogParts, syslogState.year)
-      ts = Number.isNaN(ms) ? null : { ms, raw: syslogParts.raw }
-    } else {
-      ts = extractTimestamp(raw, null, { now })
-    }
+    const ts = assignedTimestamps[i]
     if (ts) {
       timestampedLines++
       if (!minTs || ts.ms < minTs.ms) minTs = ts

@@ -319,4 +319,77 @@ describe('syslog year handling', () => {
     expect(tl.firstTimestamp.ms).toBe(Date.UTC(2025, 11, 31, 23, 59, 58))
     expect(tl.lastTimestamp.ms).toBe(Date.UTC(2025, 11, 31, 23, 59, 58))
   })
+
+  it('handles a full timestamp followed by a syslog line across New Year', () => {
+    const log = [
+      '2026-12-31T23:59:58Z [ERROR] core: full',
+      'Jan  1 00:00:02 vault-0 vault[812]: [ERROR] core: syslog',
+    ].join('\n')
+    const tl = analyzeTimeline(log, [], { now: new Date('2026-12-31T23:59:58Z') })
+    expect(tl.timestampedLines).toBe(2)
+    expect(tl.durationMs).toBe(4000)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2026, 11, 31, 23, 59, 58))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2027, 0, 1, 0, 0, 2))
+  })
+
+  it('handles a syslog line followed by a full timestamp across New Year', () => {
+    const log = [
+      'Dec 31 23:59:58 vault-0 vault[812]: [ERROR] core: syslog',
+      '2027-01-01T00:00:02Z [ERROR] core: full',
+    ].join('\n')
+    const tl = analyzeTimeline(log, [], { now: new Date('2027-01-01T00:00:02Z') })
+    expect(tl.timestampedLines).toBe(2)
+    expect(tl.durationMs).toBe(4000)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2026, 11, 31, 23, 59, 58))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2027, 0, 1, 0, 0, 2))
+  })
+
+  it('places a syslog run bracketed by full timestamps across New Year', () => {
+    const log = [
+      '2026-12-31T23:59:58Z [INFO] core: start',
+      'Jan  1 00:00:00 vault-0 vault[812]: [ERROR] core: a',
+      'Jan  1 00:00:02 vault-0 vault[812]: [ERROR] core: b',
+      '2027-01-01T00:00:04Z [INFO] core: end',
+    ].join('\n')
+    const tl = analyzeTimeline(log, [], { now: new Date('2027-01-01T12:00:00Z') })
+    expect(tl.timestampedLines).toBe(4)
+    expect(tl.durationMs).toBe(6000)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2026, 11, 31, 23, 59, 58))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2027, 0, 1, 0, 0, 4))
+  })
+
+  it('keeps newest-first journal entries in order across an ordinary month boundary', () => {
+    const log = [
+      'Oct  1 00:00:02 vault-0 vault[812]: [ERROR] core: newer',
+      'Sep 30 23:59:58 vault-0 vault[812]: [ERROR] core: older',
+    ].join('\n')
+    const tl = analyzeTimeline(log, [], { now: new Date('2026-12-16T00:00:00Z') })
+    expect(tl.durationMs).toBe(4000)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2026, 8, 30, 23, 59, 58))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2026, 9, 1, 0, 0, 2))
+  })
+
+  it('keeps newest-first journal entries in order across New Year', () => {
+    const log = [
+      'Jan  1 00:00:02 vault-0 vault[812]: [ERROR] core: newer',
+      'Dec 31 23:59:58 vault-0 vault[812]: [ERROR] core: older',
+    ].join('\n')
+    const tl = analyzeTimeline(log, [], { now: new Date('2026-01-02T00:00:00Z') })
+    expect(tl.durationMs).toBe(4000)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2025, 11, 31, 23, 59, 58))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2026, 0, 1, 0, 0, 2))
+  })
+
+  it('keeps fractional timestamps in syslog-wrapped Vault lines', () => {
+    const log = [
+      'Dec 31 23:59:58 vault-0 vault[812]: 2026-12-31T23:59:58.125Z [ERROR] core: a',
+      'Dec 31 23:59:58 vault-0 vault[812]: 2026-12-31T23:59:58.625Z [ERROR] core: b',
+    ].join('\n')
+    const tl = analyzeTimeline(log, [], { now: new Date('2027-01-01T00:00:00Z') })
+    expect(tl.timestampedLines).toBe(2)
+    expect(tl.durationMs).toBe(500)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2026, 11, 31, 23, 59, 58, 125))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2026, 11, 31, 23, 59, 58, 625))
+    expect(extractTimestamp(log.split('\n')[0])?.ms).toBe(Date.UTC(2026, 11, 31, 23, 59, 58, 125))
+  })
 })
