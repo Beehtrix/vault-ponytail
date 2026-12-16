@@ -99,16 +99,13 @@ export function extractTimestamp(rawLine, refYear = null, { now = new Date() } =
   return null
 }
 
-function candidateSyslogYears(parts, lineInfos, prevMs, nextFullMs, now) {
+function candidateSyslogYears(parts, prevMs, nextFullMs, now) {
   const years = new Set()
   const addAround = (year) => {
     if (!Number.isFinite(year)) return
     for (let offset = -1; offset <= 1; offset++) years.add(year + offset)
   }
   addAround(defaultSyslogYear(parts, now))
-  for (const info of lineInfos) {
-    if (info?.kind === 'full') addAround(new Date(info.ts.ms).getUTCFullYear())
-  }
   if (prevMs !== null) addAround(new Date(prevMs).getUTCFullYear())
   if (nextFullMs !== null) addAround(new Date(nextFullMs).getUTCFullYear())
   return [...years]
@@ -127,6 +124,12 @@ function pickCandidate(candidates, filterFn, chooseFn, target) {
 function assignSyslogTimestamps(lineInfos, direction, now) {
   const ascending = direction === 'ascending'
   const assigned = new Array(lineInfos.length).fill(null)
+  const nextFullByIndex = new Array(lineInfos.length).fill(null)
+  let nextFull = null
+  for (let i = lineInfos.length - 1; i >= 0; i--) {
+    nextFullByIndex[i] = nextFull
+    if (lineInfos[i]?.kind === 'full') nextFull = lineInfos[i].ts.ms
+  }
   let prevMs = null
 
   for (let i = 0; i < lineInfos.length; i++) {
@@ -138,15 +141,8 @@ function assignSyslogTimestamps(lineInfos, direction, now) {
       continue
     }
 
-    let nextFullMs = null
-    for (let j = i + 1; j < lineInfos.length; j++) {
-      if (lineInfos[j]?.kind === 'full') {
-        nextFullMs = lineInfos[j].ts.ms
-        break
-      }
-    }
-
-    const candidates = candidateSyslogYears(info.parts, lineInfos, prevMs, nextFullMs, now)
+    const nextFullMs = nextFullByIndex[i]
+    const candidates = candidateSyslogYears(info.parts, prevMs, nextFullMs, now)
     const target = prevMs ?? nextFullMs ?? syslogMs(info.parts, defaultSyslogYear(info.parts, now))
     const lowerOk = (c) => prevMs === null || (ascending ? c.ms >= prevMs : c.ms <= prevMs)
     const upperOk = (c) => nextFullMs === null || (ascending ? c.ms <= nextFullMs : c.ms >= nextFullMs)
@@ -169,6 +165,25 @@ function assignSyslogTimestamps(lineInfos, direction, now) {
       } else if (nextFullMs !== null && upperOnly.length > 0) {
         chosen = pickCandidate(candidates, upperOk, choose, target)
       }
+    }
+
+    // Order is a preference: a nearby same-year candidate is better than a
+    // candidate a year away that only exists to keep the sequence monotonic.
+    const anchorYear =
+      prevMs !== null
+        ? new Date(prevMs).getUTCFullYear()
+        : nextFullMs !== null
+          ? new Date(nextFullMs).getUTCFullYear()
+          : defaultSyslogYear(info.parts, now)
+    const sameYear = candidates.find((c) => c.year === anchorYear)
+    const neighbour = prevMs ?? nextFullMs
+    if (
+      sameYear &&
+      sameYear !== chosen &&
+      neighbour !== null &&
+      Math.abs(sameYear.ms - neighbour) < Math.abs(chosen.ms - neighbour)
+    ) {
+      chosen = sameYear
     }
 
     assigned[i] = { ms: chosen.ms, raw: info.parts.raw }

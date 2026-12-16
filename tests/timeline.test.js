@@ -380,6 +380,50 @@ describe('syslog year handling', () => {
     expect(tl.lastTimestamp.ms).toBe(Date.UTC(2026, 0, 1, 0, 0, 2))
   })
 
+  it('keeps a same-day reversal in the same year instead of inventing a rollover', () => {
+    const log = [
+      'Oct  1 10:00:00 vault-0 vault[812]: [ERROR] core: first',
+      'Oct  1 10:00:02 vault-0 vault[812]: [ERROR] core: second',
+      'Oct  1 10:00:01 vault-0 vault[812]: [ERROR] core: third',
+    ].join('\n')
+    const tl = analyzeTimeline(log, [], { now: new Date('2026-12-16T00:00:00Z') })
+    expect(tl.timestampedLines).toBe(3)
+    expect(tl.firstTimestamp.ms).toBe(Date.UTC(2026, 9, 1, 10, 0, 0))
+    expect(tl.lastTimestamp.ms).toBe(Date.UTC(2026, 9, 1, 10, 0, 2))
+    expect(tl.durationMs).toBe(2000)
+  })
+
+  it('analyzes a large syslog-only upload without quadratic scans', () => {
+    const lines = Array.from(
+      { length: 30000 },
+      (_, i) =>
+        `Oct  1 10:${String(Math.floor(i / 60) % 60).padStart(2, '0')}:${String(i % 60).padStart(2, '0')} vault-0 vault[812]: [ERROR] core: line ${i}`,
+    )
+    const start = Date.now()
+    const tl = analyzeTimeline(lines.join('\n'), [], { now: new Date('2026-12-16T00:00:00Z') })
+    expect(tl.timestampedLines).toBe(lines.length)
+    expect(Date.now() - start).toBeLessThan(4000)
+  }, 15000)
+
+  it('analyzes a large mixed full/syslog upload without quadratic scans', () => {
+    const lines = []
+    for (let i = 0; i < 30000; i++) {
+      if (i % 1000 === 0) {
+        lines.push(
+          `2026-10-01T10:00:${String(i / 1000).padStart(2, '0')}Z [INFO] core: anchor ${i}`,
+        )
+      } else {
+        lines.push(
+          `Oct  1 10:00:${String(i % 60).padStart(2, '0')} vault-0 vault[812]: [ERROR] core: line ${i}`,
+        )
+      }
+    }
+    const start = Date.now()
+    const tl = analyzeTimeline(lines.join('\n'), [], { now: new Date('2026-12-16T00:00:00Z') })
+    expect(tl.timestampedLines).toBe(lines.length)
+    expect(Date.now() - start).toBeLessThan(4000)
+  }, 15000)
+
   it('keeps fractional timestamps in syslog-wrapped Vault lines', () => {
     const log = [
       'Dec 31 23:59:58 vault-0 vault[812]: 2026-12-31T23:59:58.125Z [ERROR] core: a',
